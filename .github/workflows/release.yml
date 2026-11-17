@@ -10,7 +10,7 @@ permissions:
 
 env:
   # A versão automática é 1.0.<número da execução>, por exemplo 1.0.42.
-  VERSAO_BASE: "1.0"
+  VERSAO_BASE: '1.0'
 
 jobs:
   build-release:
@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - name: Baixar o código
+      - name: Baixar o código-
         uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -28,7 +28,7 @@ jobs:
       - name: Configurar Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: '3.13'
           cache: pip
           cache-dependency-path: |
             requirements.txt
