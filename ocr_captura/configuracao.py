@@ -5,17 +5,6 @@ Em Python, nomes em MAIÚSCULAS são uma convenção para constantes: valores qu
 não devem ser alterados enquanto o programa está rodando.
 """
 
-# Idiomas do OCR do Windows, em ordem de preferência. O primeiro que estiver
-# instalado será usado como alternativa ao Tesseract. O app mostra o idioma
-# escolhido na inicialização.
-IDIOMAS_OCR: tuple[str, ...] = ("pt-BR", "pt-PT", "en-US")
-
-# O Tesseract é o motor principal. Se ele não devolver nenhum texto, o app
-# usa o OCR nativo do Windows como alternativa. No código-fonte, o Tesseract
-# precisa estar instalado; no executável, ele já vai incluído no pacote.
-# Coloque False para usar apenas o OCR do Windows.
-USAR_TESSERACT = True
-
 # Idiomas do Tesseract, no formato que ele aceita. "por+eng" usa português e
 # inglês juntos. No código-fonte, os arquivos .traineddata precisam estar
 # instalados (veja `tesseract --list-langs`). No build, o script copia estes

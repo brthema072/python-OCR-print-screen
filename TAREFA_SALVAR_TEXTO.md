@@ -104,7 +104,7 @@ independentes.
 | `ocr_captura/captura.py` | Laço principal e processamento da captura | **Sim** |
 | `README.md` | Documentação para quem usa o app | Opcional |
 | `app.py` | Ponto de entrada; só monta as peças | Não |
-| `ocr_captura/ocr.py` | Integração com o OCR do Windows | Não |
+| `ocr_captura/ocr.py` | Integração com o Tesseract | Não |
 | `ocr_captura/imagens.py` | Conversão e ampliação de imagens | Não |
 | `ocr_captura/area_transferencia.py` | Leitura/escrita do clipboard | Não |
 | `ocr_captura/atalhos.py` | Atalhos globais de teclado | Não |

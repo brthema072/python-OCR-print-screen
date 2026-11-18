@@ -1,4 +1,4 @@
-"""Lógica do OCR de capturas de tela no Windows.
+"""Lógica do OCR de capturas de tela.
 
 O ponto de entrada continua sendo o `app.py`, na raiz do projeto. Este pacote
 guarda as partes internas, separadas por responsabilidade:
@@ -7,7 +7,7 @@ guarda as partes internas, separadas por responsabilidade:
 - caminhos.py: recursos do executável e pastas de dados do usuário;
 - imagens.py: conversão, ampliação e extração de texto claro sobreposto;
 - area_transferencia.py: leitura/escrita da área de transferência;
-- ocr.py: Tesseract (principal) e OCR nativo do Windows (alternativa);
+- ocr.py: reconhecimento de texto com o Tesseract;
 - atalhos.py: atalhos globais de teclado;
 - preferencias.py: opções alteráveis no painel, salvas em JSON;
 - painel.py: painel lateral (Alt+P) que edita as preferências;

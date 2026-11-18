@@ -17,7 +17,7 @@ from .configuracao import (
 def converter_para_rgb(imagem: Image.Image) -> Image.Image:
     """Devolve uma imagem RGB, achatando transparência sobre fundo branco.
 
-    O OCR do Windows espera uma imagem sem canal alfa. Quando a captura tem
+    O Tesseract espera uma imagem sem canal alfa. Quando a captura tem
     transparência, colamos a imagem sobre um fundo branco para o texto
     continuar legível.
 

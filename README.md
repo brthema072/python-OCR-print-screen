@@ -19,20 +19,16 @@ apenas uma imagem na área de transferência, pronta para colar.
 - Windows 10 ou 11, 64 bits.
 - Nenhuma instalação de Python ou Tesseract é necessária: o pacote inclui o
   Tesseract e os idiomas `por+eng`.
-- Opcional: um idioma com OCR instalado no Windows (motor alternativo).
 
 ### Para rodar a partir do código-fonte
 
 - Python 3.10+ (testado com Python 3.13).
-- Tesseract-OCR instalado (motor principal).
-- Opcional: um idioma com OCR instalado no Windows (motor alternativo).
+- Tesseract-OCR instalado.
 
 A interface usa `tkinter`, que acompanha o Python oficial do Windows.
 
-O app usa o **Tesseract** como motor principal. Se ele não devolver nenhum
-texto, o app tenta o **OCR nativo do Windows** (`Windows.Media.Ocr`) como
-alternativa. O fallback do Windows é opcional: sem ele, o app continua
-funcionando apenas com o Tesseract.
+O app usa o **Tesseract** como único motor de OCR. Ele é acessado pelo
+`pytesseract`; o reconhecimento fica isolado em `ocr.py`.
 
 Para instalar o Tesseract no Windows, use o instalador oficial
 (<https://github.com/UB-Mannheim/tesseract/wiki>) ou o winget:
@@ -54,15 +50,6 @@ código-fonte, o app procura o executável no `PATH` e em
 `C:\Program Files\Tesseract-OCR`; se estiver em outro lugar, ajuste
 `CAMINHO_TESSERACT` em `ocr_captura/configuracao.py`. Idiomas configurados que
 não estiverem instalados são ignorados com um aviso na inicialização.
-
-Para habilitar o fallback do Windows, instale o OCR do idioma:
-
-1. Abra **Configurações > Hora e idioma > Idioma e região**.
-2. Selecione o idioma (ex.: Português (Brasil)) e clique em **Opções de idioma**.
-3. Em **Recursos de idioma**, instale **OCR** (Reconhecimento óptico de caracteres).
-
-O app tenta, nesta ordem: `pt-BR`, `pt-PT` e `en-US`. Depois, usa o idioma do
-perfil do usuário.
 
 ## Instalação
 
@@ -275,8 +262,8 @@ instalação:
 ```
 
 O log é usado principalmente porque o executável é uma aplicação de janela,
-sem console. Ele ajuda a diagnosticar se o Tesseract e o OCR do Windows foram
-carregados e mostra o texto reconhecido.
+sem console. Ele ajuda a diagnosticar se o Tesseract foi carregado e mostra o
+texto reconhecido.
 
 No código-fonte, o histórico continua sendo gravado em
 `resultados_historico/`, relativo à pasta de onde você executa `python app.py`.
@@ -297,7 +284,7 @@ ocr_captura/
     painel.py                   painel lateral Tkinter (Alt+P)
     imagens.py                  conversão, ampliação e texto claro sobreposto
     area_transferencia.py       leitura/escrita do clipboard do Windows
-    ocr.py                      Tesseract (principal) e OCR do Windows (fallback)
+    ocr.py                      reconhecimento de texto com o Tesseract
     atalhos.py                  atalhos globais de teclado
     captura.py                  laço principal e estado da captura
     instancia.py                evita duas cópias do app ao mesmo tempo
@@ -322,8 +309,7 @@ O fluxo de uma captura:
 6. `MotorOcr.reconhecer()` chama o Tesseract na imagem preparada.
 7. Ele também tenta extrair texto claro sobreposto (títulos e legendas) e
    fica com o resultado mais completo.
-8. Se o Tesseract não devolver texto, `MotorOcr` tenta o OCR do Windows.
-9. O texto é exibido e, conforme as preferências, copiado para o clipboard
+8. O texto é exibido e, conforme as preferências, copiado para o clipboard
    e/ou salvo na pasta de resultados.
 
 O painel roda na thread principal (é ela que executa o `mainloop` do Tkinter);
@@ -343,9 +329,6 @@ No arquivo `ocr_captura/configuracao.py`:
   texto reconhecido em um `.txt` na pasta de resultados. O painel lateral pode
   alterar em tempo de execução.
 - `ESPERA_CAPTURA_SEGUNDOS`: tempo máximo, em segundos, para concluir o recorte.
-- `IDIOMAS_OCR`: ordem de preferência dos idiomas de OCR do Windows.
-- `USAR_TESSERACT`: se `True` (padrão), usa o Tesseract como motor principal;
-  se `False`, usa apenas o OCR do Windows.
 - `IDIOMAS_TESSERACT`: idiomas usados pelo Tesseract (ex.: `"por+eng"`). No
   código-fonte, eles precisam estar instalados; no build, são copiados para o
   pacote. Para usar outros idiomas no aplicativo instalado, edite esta opção,
@@ -385,8 +368,7 @@ Se você programa em outra linguagem e está aprendendo Python, comece pelo
 - `with`, `try/except/finally` e locks;
 - threads, callbacks, filas e por que o estado da captura tem um `Lock`;
 - Tkinter, `mainloop` e por que os widgets ficam na thread principal;
-- `async`/`await`, `asyncio.run` e a ponte com o WinRT;
-- list/dict comprehensions e generator expressions;
+- list comprehensions e generator expressions;
 - o caminho completo de uma captura, arquivo por arquivo.
 
 ## Problemas comuns
@@ -419,10 +401,9 @@ Se você programa em outra linguagem e está aprendendo Python, comece pelo
   ferramenta de recorte. Se a opção estiver desativada, verifique se o Windows
   está configurado para copiar a tela para a área de transferência.
 - **Nenhum texto é reconhecido**: veja a mensagem de inicialização (no
-  terminal ou em `%LOCALAPPDATA%\OCR Capturas\ocr.log`) para saber qual motor
-  foi carregado. Confirme os idiomas do Tesseract com
-  `tesseract --list-langs` e, se o fallback do Windows for usado, se o OCR do
-  idioma está instalado.
+  terminal ou em `%LOCALAPPDATA%\OCR Capturas\ocr.log`) para saber se o
+  Tesseract foi carregado. Confirme os idiomas com
+  `tesseract --list-langs`.
 - **O Tesseract não é usado**: a mensagem de inicialização avisa quando o
   `pytesseract` ou o executável do Tesseract não foram encontrados. No
   aplicativo instalado, o Tesseract vai em
@@ -432,9 +413,6 @@ Se você programa em outra linguagem e está aprendendo Python, comece pelo
   `tesseract --list-langs`, se ele estiver no `PATH`) para ver os idiomas
   instalados e confirme se eles batem com `IDIOMAS_TESSERACT`. Se o
   executável estiver fora do `PATH`, defina `CAMINHO_TESSERACT`.
-- **O fallback do Windows não é usado**: instale o recurso de OCR do idioma
-  nas configurações do Windows (veja acima). O app continua funcionando
-  apenas com o Tesseract.
 - **`Ctrl + Win + S`**: como não é um atalho nativo, o app dispara
   `Win + Shift + S` por software. Se preferir o atalho nativo, use
   `Win + Shift + S` diretamente.

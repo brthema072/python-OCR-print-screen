@@ -7,9 +7,8 @@ Atalhos:
     Alt + P         -> abre ou fecha o painel lateral de configuração
 
 Depois que a imagem chega à área de transferência, o texto é reconhecido
-pelo Tesseract (ou pelo OCR nativo do Windows, se o Tesseract não encontrar
-texto), exibido no console (ou no arquivo de log do executável) e publicado
-conforme as preferências do painel.
+pelo Tesseract, exibido no console (ou no arquivo de log do executável) e
+publicado conforme as preferências do painel.
 
 Uso:
     python app.py            # inicia em segundo plano

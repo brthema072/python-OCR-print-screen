@@ -32,7 +32,7 @@ laço do monitor (a cada 80 ms)   compara a sequência do clipboard
 AreaTransferencia.ler_imagem()   pega a imagem do clipboard
        |
        v
-MotorOcr.reconhecer()            Tesseract (principal) + OCR do Windows
+MotorOcr.reconhecer()            Tesseract
        |
        v
 console/log + resultado          copia e/ou salva conforme as preferências
@@ -120,7 +120,7 @@ ao `exit code` de outras linguagens.
 
 Antes de montar as peças, `main()` configura a saída para o log (quando o
 executável não tem console) e adquire a instância única. A montagem em si fica
-em `_executar()`; os detalhes do modo congelado estão na seção 17.
+em `_executar()`; os detalhes do modo congelado estão na seção 16.
 
 ---
 
@@ -154,8 +154,8 @@ def ler_imagem(self) -> Image.Image | None: ...
 # Lista de strings, como os caminhos devolvidos pelo Explorer.
 def _ler_primeira_imagem(caminhos: list[str]) -> Image.Image | None: ...
 
-# Tupla de tamanho variável, mas todos os itens são str.
-IDIOMAS_OCR: tuple[str, ...] = ("pt-BR", "pt-PT", "en-US")
+# Lista de tuplas com os limites de cada faixa de texto.
+def _faixas_de_linhas(mascara: np.ndarray) -> list[tuple[int, int]]: ...
 
 # Uma função que recebe str e não devolve nada (None).
 def __init__(self, ao_armar: Callable[[str], None]) -> None: ...
@@ -177,13 +177,13 @@ Uma classe agrupa estado (atributos) e comportamento (métodos):
 ```python
 class MotorOcr:
     def __init__(self) -> None:
-        self._engine = self._escolher_engine()
+        self._tesseract, self._idiomas_tesseract = self._carregar_tesseract()
 ```
 
 - `__init__` é o construtor. Ele roda quando você faz `MotorOcr()`.
 - `self` é a instância atual, passada explicitamente. Em Python, você escreve
   `self` no parâmetro; em outras linguagens ele é implícito (`this`).
-- `self._engine` é um atributo da instância.
+- `self._tesseract` é um atributo da instância.
 - O `_` no começo do nome é uma **convenção de privacidade**: significa "não
   use isso fora da classe". O Python não impede o acesso; é um acordo entre
   programadores.
@@ -194,13 +194,13 @@ instância:
 ```python
 class MotorOcr:
     @staticmethod
-    def _escolher_engine() -> OcrEngine | None:
+    def _escolher_texto(padrao: str, alternativo: str) -> tuple[str, bool]:
         ...
 ```
 
-Ele é chamado como `MotorOcr._escolher_engine()` ou
-`self._escolher_engine()`. Usamos quando a função é relacionada à classe, mas
-não precisa de uma instância para funcionar.
+Ele é chamado como `MotorOcr._escolher_texto(...)` ou
+`self._escolher_texto(...)`. Usamos quando a função é relacionada à classe,
+mas não precisa de uma instância para funcionar.
 
 ### `@dataclass`
 
@@ -267,7 +267,7 @@ armada. Por isso usamos `is`.
 A versão anterior usava variáveis de módulo:
 
 ```python
-_engine: OcrEngine | None = None
+_tesseract: ModuleType | None = None
 _armado_ate = 0.0
 _sequencia_base = 0
 ```
@@ -275,7 +275,7 @@ _sequencia_base = 0
 e cada função precisava declarar:
 
 ```python
-global _engine, _armado_ate
+global _tesseract, _armado_ate
 ```
 
 Em Python, atribuir a uma variável de módulo dentro de uma função exige
@@ -284,7 +284,7 @@ Em Python, atribuir a uma variável de módulo dentro de uma função exige
 
 No refactor:
 
-- o motor de OCR virou o atributo `self._engine` de `MotorOcr`;
+- o motor de OCR virou o atributo `self._tesseract` de `MotorOcr`;
 - o estado da captura virou `self._captura` de `MonitorCapturas`;
 - o lock virou `self._lock` de `MonitorCapturas`;
 - as opções alteráveis pelo painel viraram `GerenciadorPreferencias`.
@@ -324,7 +324,7 @@ Em `ocr.py` criamos uma exceção específica:
 
 ```python
 class OcrIndisponivelError(RuntimeError):
-    """Lançado quando nem o Tesseract nem o OCR do Windows estão disponíveis."""
+    """Lançado quando o Tesseract não está disponível."""
 ```
 
 Ela herda de `RuntimeError`. O `app.py` captura **somente** esse tipo:
@@ -529,120 +529,38 @@ de clique só troca o valor e chama o callback que atualiza
 
 ---
 
-## 10. `async` e `await`: a ponte com o WinRT
+## 10. Listas, dicionários, comprehensions e generators
 
-O OCR do Windows (`Windows.Media.Ocr`) é usado como alternativa quando o
-Tesseract não devolve texto. Ele é uma API assíncrona: o `winrt-Python`
-traduz essa API para funções `async def`, que você chama com `await`.
+### List comprehension
 
-```python
-async def _reconhecer_async(self, imagem: Image.Image) -> str:
-    bitmap = await self._converter_para_bitmap(imagem)
-    resultado = await self._engine.recognize_async(bitmap)
-    return "\n".join(linha.text for linha in resultado.lines).strip()
-```
-
-- `async def` define uma **corrotina**. Chamar a função não executa o corpo
-  imediatamente; devolve um objeto que precisa ser aguardado.
-- `await` espera a operação terminar. Enquanto isso, o **event loop** pode
-  executar outras tarefas assíncronas.
-- O Tesseract roda de forma síncrona e é o motor principal. O `asyncio.run`
-  só entra em cena quando ele não encontra texto:
+Em `_carregar_tesseract`:
 
 ```python
-def reconhecer(self, imagem: Image.Image) -> str:
-    preparada = preparar_para_ocr(imagem)
-
-    if self._tesseract is not None:
-        texto = self._reconhecer_com_tesseract(preparada)
-        texto_claro = self._reconhecer_texto_claro(imagem)
-        texto, _ = self._escolher_texto(texto, texto_claro)
-        if texto:
-            return texto
-
-    if self._engine is None:
-        return ""
-
-    return asyncio.run(self._reconhecer_async(preparada))
+desejados = [tag for tag in IDIOMAS_TESSERACT.split("+") if tag]
+disponiveis = [tag for tag in desejados if tag in instalados]
 ```
 
-A imagem preparada é reaproveitada pelos dois motores. Antes de desistir, o
-Tesseract ainda tenta a máscara de texto claro (`_reconhecer_texto_claro`); se
-ela contiver as mesmas palavras e acrescentar texto, `_escolher_texto` fica com
-a versão da máscara.
-
-`asyncio.run` cria o loop, executa a corrotina até o fim e fecha o loop. Ele
-**bloqueia a thread do monitor** até o OCR terminar; nesse app isso é
-aceitável porque o OCR é a tarefa atual. A thread principal continua
-respondendo ao painel. A vantagem é usar a API do Windows sem espalhar
-`async`/`await` por todo o código.
-
-Um detalhe importante: `async` não significa "roda em outra thread
-automaticamente". Significa que a função pode pausar em pontos de `await` e
-deixar o event loop fazer outra coisa. Como aqui só existe uma corrotina, o
-efeito prático é sequencial.
-
-### O caminho da imagem até o WinRT
-
-```text
-PIL.Image
-   |
-   | save(format="PNG") em um BytesIO
-   v
-bytes PNG
-   |
-   | DataWriter.write_bytes + await store_async/flush_async
-   v
-InMemoryRandomAccessStream
-   |
-   | await BitmapDecoder.create_async
-   v
-SoftwareBitmap
-   |
-   | await engine.recognize_async
-   v
-resultado.lines
-```
-
-O WinRT não aceita `PIL.Image` diretamente. Por isso existe essa conversão.
-`BytesIO` é um "arquivo em memória": você escreve e lê bytes sem criar um
-arquivo no disco.
-
----
-
-## 11. Listas, dicionários, comprehensions e generators
-
-### Dict comprehension
-
-Em `_escolher_engine`:
+Uma list comprehension percorre uma coleção e aplica um filtro, criando uma
+lista nova. É equivalente a:
 
 ```python
-disponiveis = {
-    idioma.language_tag.lower(): idioma
-    for idioma in OcrEngine.available_recognizer_languages
-}
-```
-
-Isso cria um dicionário no formato `{chave: valor}` percorrendo a coleção. É
-equivalente a:
-
-```python
-disponiveis = {}
-for idioma in OcrEngine.available_recognizer_languages:
-    disponiveis[idioma.language_tag.lower()] = idioma
+desejados = []
+for tag in IDIOMAS_TESSERACT.split("+"):
+    if tag:
+        desejados.append(tag)
 ```
 
 ### Generator expression
 
-Em `_reconhecer_async`:
+Em `_carregar_tesseract`:
 
 ```python
-return "\n".join(linha.text for linha in resultado.lines).strip()
+faltando = ", ".join(tag for tag in desejados if tag not in instalados)
 ```
 
 A expressão dentro do `join` é um **generator**: ela produz um item por vez,
 sem criar uma lista intermediária. `join` é um método de string: ele usa o
-separador (`"\n"`) para juntar todos os itens.
+separador (`", "`) para juntar todos os itens.
 
 ### `range`
 
@@ -660,7 +578,7 @@ Python considera alguns valores "falsos" em um `if`: `False`, `None`, `0`,
 
 ```python
 if not texto:
-    print("Nenhum texto encontrado")
+    print("[OCR] O Tesseract não encontrou texto.")
 ```
 
 em vez de `if texto == ""`. Também usamos:
@@ -686,7 +604,7 @@ if isinstance(dados, list):
 
 ---
 
-## 12. Imagens com Pillow
+## 11. Imagens com Pillow
 
 O Pillow (`PIL`) é a biblioteca de imagens. Os pontos principais:
 
@@ -745,7 +663,7 @@ inteira branca.
 
 ---
 
-## 13. As bibliotecas usadas pelo app
+## 12. As bibliotecas usadas pelo app
 
 As bibliotecas externas precisam estar instaladas no ambiente virtual. As da
 biblioteca padrão já vêm com o Python:
@@ -766,13 +684,10 @@ biblioteca padrão já vêm com o Python:
   com `is_pressed` e envia combinações com `send`. Ela instala um hook de
   teclado no Windows; por isso às vezes é preciso executar como administrador.
 - **`pytesseract`**: ponte Python para o executável do Tesseract, o motor de
-  OCR principal. Não inclui o executável nem os arquivos de idioma; no
-  executável do projeto, o Tesseract é copiado à parte para
-  `_internal/tesseract`.
+  OCR. Não inclui o executável nem os arquivos de idioma; no executável do
+  projeto, o Tesseract é copiado à parte para `_internal/tesseract`.
 - **`numpy`**: arrays numéricos usados para calcular a máscara de texto claro
   (brilho e saturação) e localizar as linhas de texto.
-- **`winrt-*`**: bindings gerados para o Windows Runtime. É o que permite
-  chamar `Windows.Media.Ocr` e `Windows.Graphics.Imaging` a partir do Python.
 - **`Pillow`**: manipulação de imagens e leitura do clipboard.
 
 A maioria dessas bibliotecas usa extensões nativas (C/C++), não são Python
@@ -788,7 +703,7 @@ Ferramentas de build, que não entram no aplicativo:
 
 ---
 
-## 14. Ordem sugerida de leitura
+## 13. Ordem sugerida de leitura
 
 1. **`ocr_captura/configuracao.py`** — só constantes e comentários.
 2. **`ocr_captura/caminhos.py`** — `sys.frozen`, `_MEIPASS` e pastas do usuário.
@@ -796,7 +711,7 @@ Ferramentas de build, que não entram no aplicativo:
 4. **`ocr_captura/imagens.py`** — funções puras, fáceis de testar.
 5. **`ocr_captura/area_transferencia.py`** — classes com métodos pequenos,
    retry e `try/finally`.
-6. **`ocr_captura/ocr.py`** — a parte assíncrona e a conversão para WinRT.
+6. **`ocr_captura/ocr.py`** — o carregamento do Tesseract e a escolha do texto.
 7. **`ocr_captura/atalhos.py`** — callbacks, threads e `lambda`.
 8. **`ocr_captura/painel.py`** — Tkinter, fila, Canvas e animação.
 9. **`ocr_captura/captura.py`** — o laço principal, o lock e o estado.
@@ -812,7 +727,7 @@ Ao ler, faça perguntas como:
 
 ---
 
-## 15. Exercícios pequenos
+## 14. Exercícios pequenos
 
 ### 1. Mudar uma configuração
 
@@ -909,7 +824,7 @@ da thread principal.
 
 ---
 
-## 16. Glossário rápido
+## 15. Glossário rápido
 
 | Termo | O que é neste projeto |
 | --- | --- |
@@ -919,7 +834,7 @@ da thread principal.
 | **Método** | Função dentro de uma classe; recebe `self`. |
 | **Classe** | Molde para criar objetos; `MotorOcr`. |
 | **Instância** | Objeto criado a partir da classe; `motor = MotorOcr()`. |
-| **Atributo** | Dado guardado no objeto; `self._engine`. |
+| **Atributo** | Dado guardado no objeto; `self._tesseract`. |
 | **Callback** | Função passada para ser chamada depois; `Atalhos(self.armar, ...)`. |
 | **Thread** | Linha de execução independente dentro do processo. |
 | **Thread daemon** | Thread que não impede o processo de encerrar. |
@@ -927,8 +842,6 @@ da thread principal.
 | **Fila (`Queue`)** | Estrutura thread-safe para passar pedidos entre threads. |
 | **Tkinter** | Biblioteca da interface; cria janelas e widgets. |
 | **`mainloop`** | Laço do Tkinter que processa eventos na thread principal. |
-| **Corrotina** | Função `async def` que pode pausar em `await`. |
-| **Event loop** | Laço que coordena corrotinas; criado por `asyncio.run`. |
 | **Type hint** | Anotação de tipo; `imagem: Image.Image`. |
 | **Dataclass** | Classe com `__init__`/`__repr__`/`__eq__` gerados. |
 | **Context manager** | Objeto usado com `with`; libera recursos no final. |
@@ -941,7 +854,6 @@ da thread principal.
 | **Inno Setup** | Ferramenta que gera o instalador `.exe` do Windows. |
 | **Clipboard** | Área de transferência do Windows. |
 | **OCR** | Reconhecimento óptico de caracteres. |
-| **WinRT** | Windows Runtime, API nativa usada pelo OCR. |
 
 Se algum trecho ainda parecer mágico, uma boa técnica é isolar a função em um
 arquivo de teste e imprimir os valores intermediários. Python favorece esse
@@ -950,7 +862,7 @@ de aprendizado.
 
 ---
 
-## 17. Do código-fonte ao executável
+## 16. Do código-fonte ao executável
 
 Até aqui, o app sempre rodou com `python app.py`. Para entregar o programa a
 outra pessoa, o projeto usa **PyInstaller** e **Inno Setup**. O resultado é:
@@ -964,7 +876,7 @@ O PyInstaller cria uma pasta `_internal` com as bibliotecas, o interpretador
 Python e os dados. O `OCR-Capturas.exe` é o ponto de entrada; ele não precisa
 de Python instalado na máquina de destino.
 
-### 17.1 `sys.frozen` e `sys._MEIPASS`
+### 16.1 `sys.frozen` e `sys._MEIPASS`
 
 Dentro do executável, o Python define `sys.frozen = True` e aponta
 `sys._MEIPASS` para a pasta de recursos (`_internal` no modo `--onedir`). O
@@ -988,7 +900,7 @@ def pasta_recursos() -> Path:
 Essas funções ficam em `caminhos.py`. Os outros módulos pedem o caminho pronto
 em vez de repetir `sys._MEIPASS`.
 
-### 17.2 Tesseract embutido e `TESSDATA_PREFIX`
+### 16.2 Tesseract embutido e `TESSDATA_PREFIX`
 
 O instalador não instala o Tesseract no sistema. O build copia
 `tesseract.exe`, as DLLs e os idiomas para `_internal/tesseract`. Na
@@ -1006,7 +918,7 @@ O `MotorOcr` dá prioridade ao Tesseract embutido; se ele não existir (por
 exemplo, rodando pelo código-fonte), procura `CAMINHO_TESSERACT`, o `PATH` e a
 pasta padrão do Windows.
 
-### 17.3 Dados do usuário
+### 16.3 Dados do usuário
 
 A pasta de instalação pode ser somente leitura. Por isso, no executável:
 
@@ -1018,7 +930,7 @@ No código-fonte, `pasta_resultados()` mantém a pasta relativa
 `resultados_historico/`, usada durante o desenvolvimento. Quem decide é
 `caminhos.py`, não cada módulo.
 
-### 17.4 `print` sem console
+### 16.4 `print` sem console
 
 O executável é gerado com `--windowed`: não há console e `sys.stdout` e
 `sys.stderr` chegam como `None`. O primeiro `print` derrubaria o app. Por isso
@@ -1035,7 +947,7 @@ Se o log não puder ser criado, a saída é descartada em `os.devnull`; o app
 continua funcionando. É por isso que o diagnóstico do aplicativo instalado
 aparece em `ocr.log`, e não em uma janela de terminal.
 
-### 17.5 `--painel` e instância única
+### 16.5 `--painel` e instância única
 
 O executável não mostra janela ao iniciar, porque ele precisa ficar em segundo
 plano para ouvir os atalhos. O atalho do menu Iniciar passa `--painel`; o
@@ -1053,7 +965,7 @@ Se o mutex já existe, a segunda cópia mostra um aviso e encerra. O Inno Setup
 usa o mesmo nome em `AppMutex` para pedir que o app seja fechado antes de uma
 atualização.
 
-### 17.6 Como reproduzir o build
+### 16.6 Como reproduzir o build
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\empacotamento\build.ps1
@@ -1072,7 +984,7 @@ mesma versão por `/DMyAppVersion=...`, e o bloco `#ifndef MyAppVersion` em
 O guia completo, com os caminhos de saída e as opções, está no
 [`README.md`](README.md), seção **Gerando o executável e o instalador**.
 
-### 17.7 Release automático no GitHub
+### 16.7 Release automático no GitHub
 
 O arquivo `.github/workflows/release.yml` é lido pelo GitHub Actions. O
 gatilho é:

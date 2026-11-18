@@ -28,12 +28,6 @@ if not VERSAO_INFO.is_file():
 hiddenimports = [
     "keyboard._winkeyboard",
     "keyboard._winmouse",
-    "winrt.windows.foundation",
-    "winrt.windows.foundation.collections",
-    "winrt.windows.globalization",
-    "winrt.windows.graphics.imaging",
-    "winrt.windows.media.ocr",
-    "winrt.windows.storage.streams",
 ]
 
 a = Analysis(

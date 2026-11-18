@@ -1,40 +1,26 @@
-"""Reconhecimento de texto com o Tesseract e o OCR nativo do Windows.
+"""Reconhecimento de texto com o Tesseract.
 
-O motor principal é o Tesseract, acessado pelo `pytesseract`. Se ele não
-devolver texto, o app tenta o OCR nativo do Windows como alternativa.
-
-O Windows expõe o OCR pelo Windows Runtime (WinRT). Essa API é assíncrona:
-as operações devolvem objetos que precisam ser aguardados com `await`.
-O restante do app é síncrono, então `MotorOcr` esconde essa diferença e
-oferece um método simples: `reconhecer(imagem)`.
+O Tesseract é acessado pelo `pytesseract`. O `MotorOcr` esconde os detalhes do
+carregamento do executável e do pós-processamento e oferece um método simples
+para o restante do app: `reconhecer(imagem)`.
 """
 
-import asyncio
 import os
 import re
 import shutil
 from difflib import SequenceMatcher
-from io import BytesIO
 from pathlib import Path
 from types import ModuleType
 
 from PIL import Image
-from winrt.windows.graphics.imaging import BitmapDecoder
-from winrt.windows.media.ocr import OcrEngine
-from winrt.windows.storage.streams import DataWriter, InMemoryRandomAccessStream
 
 from .caminhos import pasta_tesseract_embutido
-from .configuracao import (
-    CAMINHO_TESSERACT,
-    IDIOMAS_OCR,
-    IDIOMAS_TESSERACT,
-    USAR_TESSERACT,
-)
+from .configuracao import CAMINHO_TESSERACT, IDIOMAS_TESSERACT
 from .imagens import extrair_regioes_texto_claro, preparar_para_ocr
 
 
 class OcrIndisponivelError(RuntimeError):
-    """Lançado quando nem o Tesseract nem o OCR do Windows estão disponíveis."""
+    """Lançado quando o Tesseract não está disponível."""
 
 
 def _localizar_tesseract() -> str | None:
@@ -64,76 +50,40 @@ def _localizar_tesseract() -> str | None:
 
 
 class MotorOcr:
-    """Fachada síncrona para o Tesseract, com o OCR do Windows como alternativa.
+    """Fachada síncrona para o Tesseract.
 
-    "Fachada" (facade) é um padrão de projeto: a classe esconde a
-    complexidade dos dois motores e oferece uma interface pequena para o
-    resto do app.
+    "Fachada" (facade) é um padrão de projeto: a classe esconde o
+    carregamento do executável e o pós-processamento do texto e oferece uma
+    interface pequena para o resto do app.
     """
 
     def __init__(self) -> None:
-        self._engine = self._escolher_engine()
         self._tesseract, self._idiomas_tesseract = self._carregar_tesseract()
 
-        if self._tesseract is not None:
-            print(f"[OCR] Motor principal: Tesseract ({self._idiomas_tesseract})")
-
-        if self._engine is not None:
-            idioma = self._engine.recognizer_language
-            papel = "Alternativa" if self._tesseract is not None else "Motor principal"
-            print(f"[OCR] {papel}: OCR do Windows ({idioma.language_tag})")
-        elif self._tesseract is not None:
-            print("[OCR] OCR do Windows indisponível; seguindo só com o Tesseract.")
-
-        if self._tesseract is None and self._engine is None:
+        if self._tesseract is None:
             raise OcrIndisponivelError(
-                "Nenhum motor de OCR está disponível.\n"
-                "Instale o Tesseract-OCR (veja o README) ou um idioma de OCR "
-                "do Windows em Configurações > Hora e idioma > Idioma e região."
+                "O Tesseract não está disponível.\n"
+                "Verifique a instalação do Tesseract-OCR, o pacote pytesseract "
+                "e os idiomas configurados (veja o README) ou defina "
+                "CAMINHO_TESSERACT em configuracao.py."
             )
 
-    @staticmethod
-    def _escolher_engine() -> OcrEngine | None:
-        """Escolhe o primeiro idioma configurado que o Windows reconhece.
-
-        Devolve `None` quando o Windows não tem nenhum idioma de OCR
-        instalado. Nesse caso, o Tesseract continua funcionando sozinho.
-        """
-        disponiveis = {
-            idioma.language_tag.lower(): idioma
-            for idioma in OcrEngine.available_recognizer_languages
-        }
-
-        for tag in IDIOMAS_OCR:
-            idioma = disponiveis.get(tag.lower())
-            if idioma is None:
-                continue
-
-            engine = OcrEngine.try_create_from_language(idioma)
-            if engine is not None:
-                return engine
-
-        # Se nenhum idioma da lista estiver instalado, tenta o idioma do
-        # perfil do usuário. O Windows pode ter OCR configurado por lá.
-        return OcrEngine.try_create_from_user_profile_languages()
+        print(f"[OCR] Motor: Tesseract ({self._idiomas_tesseract})")
 
     @staticmethod
     def _carregar_tesseract() -> tuple[ModuleType | None, str]:
         """Importa o pytesseract e valida o executável e os idiomas.
 
         Devolve o módulo e a lista de idiomas realmente instalados. Se algo
-        faltar, devolve `None` e desliga o Tesseract sem interromper o app.
-        A validação é feita uma vez, na inicialização, para não repetir o
-        custo nem as mensagens de aviso a cada captura.
+        faltar, devolve `None`; o construtor então informa que o OCR está
+        indisponível. A validação é feita uma vez, na inicialização, para não
+        repetir o custo nem as mensagens de aviso a cada captura.
         """
-        if not USAR_TESSERACT:
-            return None, ""
-
         try:
             import pytesseract
         except ImportError:
             print(
-                "[OCR] pytesseract não instalado; o Tesseract não será usado. "
+                "[OCR] pytesseract não instalado. "
                 "Instale com: pip install pytesseract"
             )
             return None, ""
@@ -141,7 +91,7 @@ class MotorOcr:
         caminho = _localizar_tesseract()
         if caminho is None:
             print(
-                "[OCR] Tesseract não encontrado; ele não será usado. "
+                "[OCR] Tesseract não encontrado. "
                 "Instale o Tesseract-OCR ou defina CAMINHO_TESSERACT em "
                 "configuracao.py."
             )
@@ -154,7 +104,7 @@ class MotorOcr:
         except (pytesseract.TesseractError, OSError) as erro:
             print(
                 f"[OCR] Não foi possível executar o Tesseract em {caminho}: "
-                f"{erro}\nO Tesseract não será usado."
+                f"{erro}"
             )
             return None, ""
 
@@ -165,8 +115,7 @@ class MotorOcr:
             print(
                 "[OCR] Nenhum idioma de IDIOMAS_TESSERACT está instalado no "
                 f"Tesseract ({IDIOMAS_TESSERACT}). "
-                f"Instalados: {', '.join(sorted(instalados)) or 'nenhum'}. "
-                "O Tesseract não será usado."
+                f"Instalados: {', '.join(sorted(instalados)) or 'nenhum'}."
             )
             return None, ""
 
@@ -180,40 +129,23 @@ class MotorOcr:
         return pytesseract, "+".join(disponiveis)
 
     def reconhecer(self, imagem: Image.Image) -> str:
-        """Reconhece com o Tesseract e usa o OCR do Windows como alternativa."""
+        """Reconhece o texto da imagem com o Tesseract.
+
+        Tenta a imagem preparada e a máscara de texto claro sobreposto e fica
+        com o resultado mais completo.
+        """
         preparada = preparar_para_ocr(imagem)
 
-        texto = ""
-        if self._tesseract is not None:
-            texto_padrao = self._reconhecer_com_tesseract(preparada)
-            texto_claro = self._reconhecer_texto_claro(imagem)
-            texto, usou_mascara = self._escolher_texto(
-                texto_padrao, texto_claro
-            )
-
-            if texto:
-                detalhe = " (texto claro sobreposto)" if usou_mascara else ""
-                print(f"[OCR] Texto recuperado pelo Tesseract{detalhe}.")
-                return texto
-
-            print(
-                "[OCR] O Tesseract não encontrou texto. "
-                "Tentando o OCR do Windows..."
-            )
-
-        if self._engine is None:
-            return texto
-
-        try:
-            texto = asyncio.run(self._reconhecer_async(preparada))
-        except Exception as erro:
-            # Uma falha do WinRT (driver, memória, formato) não deve
-            # derrubar o app; o resultado é tratado como "sem texto".
-            print(f"[OCR] O OCR do Windows falhou: {erro}")
-            return ""
+        texto_padrao = self._reconhecer_com_tesseract(preparada)
+        texto_claro = self._reconhecer_texto_claro(imagem)
+        texto, usou_mascara = self._escolher_texto(texto_padrao, texto_claro)
 
         if texto:
-            print("[OCR] Texto recuperado pelo OCR do Windows.")
+            detalhe = " (texto claro sobreposto)" if usou_mascara else ""
+            print(f"[OCR] Texto recuperado pelo Tesseract{detalhe}.")
+        else:
+            print("[OCR] O Tesseract não encontrou texto.")
+
         return texto
 
     def _reconhecer_com_tesseract(self, imagem: Image.Image) -> str:
@@ -309,37 +241,3 @@ class MotorOcr:
         ):
             return alternativo, True
         return padrao, False
-
-    async def _reconhecer_async(self, imagem: Image.Image) -> str:
-        """Versão assíncrona: é aqui que o `await` do WinRT acontece."""
-        bitmap = await self._converter_para_bitmap(imagem)
-        resultado = await self._engine.recognize_async(bitmap)
-
-        # resultado.lines é uma coleção do WinRT. A generator expression
-        # transforma cada linha no seu texto; o join junta tudo com "\n".
-        return "\n".join(linha.text for linha in resultado.lines).strip()
-
-    @staticmethod
-    async def _converter_para_bitmap(imagem: Image.Image):
-        """Converte uma imagem já preparada para o formato que o WinRT entende.
-
-        O WinRT não lê `PIL.Image` diretamente. O caminho é:
-
-            PIL.Image -> PNG em memória -> stream do WinRT -> BitmapDecoder
-            -> SoftwareBitmap
-
-        `BytesIO` é um arquivo em memória: útil para não criar arquivos
-        temporários no disco.
-        """
-        png = BytesIO()
-        imagem.save(png, format="PNG")
-
-        stream = InMemoryRandomAccessStream()
-        writer = DataWriter(stream)
-        writer.write_bytes(png.getvalue())
-        await writer.store_async()
-        await writer.flush_async()
-        stream.seek(0)
-
-        decoder = await BitmapDecoder.create_async(stream)
-        return await decoder.get_software_bitmap_async()

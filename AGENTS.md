@@ -16,10 +16,9 @@ certo. Preserve a estrutura existente antes de criar abstrações novas.
 
 Aplicativo Windows que reconhece texto de capturas de tela. Os atalhos
 colocam uma imagem na área de transferência; o app detecta a mudança, executa
-o OCR (Tesseract como motor principal e OCR nativo do Windows como
-alternativa) e publica o resultado no console ou no log, em arquivo e/ou no
-clipboard. Um painel lateral aberto com `Alt+P` permite ligar/desligar o OCR e
-ajustar o resultado em tempo de execução.
+o OCR (Tesseract como único motor) e publica o resultado no console ou no log,
+em arquivo e/ou no clipboard. Um painel lateral aberto com `Alt+P` permite
+ligar/desligar o OCR e ajustar o resultado em tempo de execução.
 
 Requisitos de execução pelo código-fonte: Windows 10/11, Python 3.10+ e
 Tesseract-OCR. O instalador e o pacote portátil não exigem Python nem
@@ -40,7 +39,7 @@ ocr_captura/
     painel.py                   painel lateral Tkinter (Alt+P)
     imagens.py                  funções puras de imagem
     area_transferencia.py       leitura/escrita do clipboard
-    ocr.py                      Tesseract + OCR do Windows
+    ocr.py                      reconhecimento de texto com o Tesseract
     atalhos.py                  atalhos globais de teclado
     captura.py                  laço principal, estado e publicação do resultado
     instancia.py                mutex de instância única do aplicativo
@@ -59,7 +58,7 @@ README.md                       documentação para quem usa o app
 | `painel.py`             | Painel lateral Tkinter, animação e controles de preferência.                    | Fazer OCR, acessar clipboard ou registrar atalhos.                      |
 | `imagens.py`            | Conversão para RGB, ampliação e extração de texto claro. Prefira funções puras. | Acessar clipboard, OCR, atalhos ou arquivos de resultado.               |
 | `area_transferencia.py` | Ler imagens e copiar texto no clipboard, com retry.                             | Chamar OCR, registrar atalhos ou decidir o que fazer com o texto.       |
-| `ocr.py`                | Fachada síncrona `MotorOcr.reconhecer(imagem)`, Tesseract e WinRT.              | Ler clipboard, registrar atalhos ou salvar resultados.                  |
+| `ocr.py`                | Fachada síncrona `MotorOcr.reconhecer(imagem)` sobre o Tesseract.               | Ler clipboard, registrar atalhos ou salvar resultados.                  |
 | `atalhos.py`            | Registrar atalhos de captura e do painel e avisar via callback.                 | Conhecer `MonitorCapturas`, painel, OCR ou clipboard.                   |
 | `captura.py`            | Orquestrar o fluxo, proteger estado compartilhado e publicar o resultado.       | Implementar detalhes de OCR, imagem, clipboard ou interface.            |
 | `instancia.py`          | Mutex nomeado que impede duas cópias do app e aviso da segunda cópia.           | Conhecer OCR, captura, painel ou preferências.                          |
@@ -149,7 +148,7 @@ módulo novo.
 | Controle, layout ou animação do painel          | `ocr_captura/painel.py`             | `README.md`, seção Painel lateral                            |
 | Algoritmo de conversão/ampliação/máscara        | `ocr_captura/imagens.py`            | Testes, quando existirem                                     |
 | Leitura/escrita do clipboard                    | `ocr_captura/area_transferencia.py` | `README.md`, se mudar o comportamento                        |
-| Novo motor, idioma ou fallback de OCR           | `ocr_captura/ocr.py`                | `README.md` e `requirements.txt`, se houver dependência nova |
+| Novo motor ou idioma de OCR                     | `ocr_captura/ocr.py`                | `README.md` e `requirements.txt`, se houver dependência nova |
 | Novo atalho ou mudança na ferramenta de recorte | `ocr_captura/atalhos.py`            | `README.md`, tabela de atalhos                               |
 | Novo passo do fluxo, salvamento ou saída        | `ocr_captura/captura.py`            | `README.md`, fluxo e configurações                           |
 | Caminho de recurso ou dado do usuário           | `ocr_captura/caminhos.py`           | `README.md`, `GUIA_PYTHON.md` e este arquivo                 |
@@ -193,10 +192,7 @@ import ...`).
     `mainloop` do Tkinter fica na thread principal; widgets nunca são tocados
     pela thread do teclado ou do monitor. Use `queue.Queue` para pedidos
     vindos de outras threads.
-11. **Async**: `async`/`await` fica restrito à integração com WinRT em
-    `ocr.py`. A interface pública continua síncrona; `asyncio.run` é usado na
-    borda.
-12. **Imutabilidade**: `CapturaArmada` e `Preferencias` são `frozen=True`; a
+11. **Imutabilidade**: `CapturaArmada` e `Preferencias` são `frozen=True`; a
     remoção usa identidade (`is`), não igualdade de valores.
 
 ### Atenção ao editar `MonitorCapturas._processar`
@@ -256,7 +252,7 @@ Durante:
 Antes de concluir:
 
 - [ ] `python -m compileall -q app.py ocr_captura` passa sem erros.
-- [ ] `python app.py` inicia e mostra os motores/atalhos corretamente.
+- [ ] `python app.py` inicia e mostra o motor/atalhos corretamente.
 - [ ] Fiz um teste manual de captura quando a mudança afeta o fluxo.
 - [ ] Testei `Alt+P`, os três interruptores e a persistência, se aplicável.
 - [ ] README foi atualizado para comportamento/configuração nova.
