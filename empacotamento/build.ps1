@@ -33,10 +33,12 @@ if (-not $PularInstalacao) {
 # Prefere a instalacao em Program Files. No GitHub Actions, o Chocolatey cria
 # um atalho em C:\ProgramData\chocolatey\bin, mas os dados ficam na pasta real.
 $Tesseract = $null
-$candidatosTesseract = @(
-    (Join-Path ${env:ProgramFiles} "Tesseract-OCR\tesseract.exe"),
-    (Join-Path ${env:ProgramFiles(x86)} "Tesseract-OCR\tesseract.exe")
-)
+$candidatosTesseract = @()
+foreach ($raizProgramFiles in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+    if ($raizProgramFiles) {
+        $candidatosTesseract += Join-Path $raizProgramFiles "Tesseract-OCR\tesseract.exe"
+    }
+}
 foreach ($candidato in $candidatosTesseract) {
     if (Test-Path $candidato) {
         $Tesseract = $candidato
@@ -59,7 +61,8 @@ if (-not (Test-Path $Tessdata)) {
     throw "Pasta tessdata nao encontrada em $TesseractDir."
 }
 
-$Idiomas = (& $Python -c "from ocr_captura.configuracao import IDIOMAS_TESSERACT; print(IDIOMAS_TESSERACT)").Trim()
+$saidaIdiomas = & $Python -c "from ocr_captura.configuracao import IDIOMAS_TESSERACT; print(IDIOMAS_TESSERACT)"
+$Idiomas = ($saidaIdiomas -join "`n").Trim()
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($Idiomas)) {
     throw "Nao foi possivel ler IDIOMAS_TESSERACT de configuracao.py."
 }
@@ -172,6 +175,36 @@ if (-not (Test-Path (Join-Path $PastaApp "OCR-Capturas.exe"))) {
     throw "O executavel nao foi gerado em $PastaApp."
 }
 
+# Valida a copia embutida no pacote final. Assim, DLL ausente, caminho errado
+# ou idioma faltando aparecem no build, e nao so quando o usuario abre o app.
+$TesseractEmbutido = Join-Path $PastaApp "_internal\tesseract\tesseract.exe"
+if (-not (Test-Path $TesseractEmbutido)) {
+    throw "Tesseract embutido nao encontrado em $TesseractEmbutido."
+}
+$TessdataEmbutido = Join-Path $PastaApp "_internal\tesseract\tessdata"
+$env:TESSDATA_PREFIX = $TessdataEmbutido
+try {
+    $listaLinguasEmbutido = (& $TesseractEmbutido --list-langs 2>&1) -join "`n"
+    if ($LASTEXITCODE -ne 0) {
+        throw "A copia embutida do Tesseract falhou em --list-langs: $listaLinguasEmbutido"
+    }
+    foreach ($tag in $Tags) {
+        if ($listaLinguasEmbutido -notmatch "(?m)^$([regex]::Escape($tag))$") {
+            throw "A copia embutida do Tesseract nao reconheceu o idioma '$tag'."
+        }
+    }
+} finally {
+    Remove-Item Env:TESSDATA_PREFIX -ErrorAction SilentlyContinue
+}
+
+# O LEIA-ME fica na raiz do pacote portatil e tambem entra no ZIP. O Inno Setup
+# copia a pasta inteira, entao o arquivo tambem chega a instalacao.
+$LeiaMe = Join-Path $Raiz "empacotamento\LEIA-ME.txt"
+if (-not (Test-Path $LeiaMe)) {
+    throw "LEIA-ME.txt nao encontrado em empacotamento."
+}
+Copy-Item $LeiaMe (Join-Path $PastaApp "LEIA-ME.txt") -Force
+
 $Zip = Join-Path $Raiz "dist\OCR-Capturas-$Versao-portable.zip"
 Remove-Item $Zip -Force -ErrorAction SilentlyContinue
 Write-Host "[build] Criando pacote portatil..."
@@ -202,11 +235,15 @@ if (-not $SemInstalador) {
         $Iscc = $comandoIscc.Source
     }
     if (-not $Iscc) {
-        $caminhosIscc = @(
-            (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
-            (Join-Path ${env:ProgramFiles} "Inno Setup 6\ISCC.exe"),
-            (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe")
-        )
+        $caminhosIscc = @()
+        if ($env:LOCALAPPDATA) {
+            $caminhosIscc += Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"
+        }
+        foreach ($raizProgramFiles in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+            if ($raizProgramFiles) {
+                $caminhosIscc += Join-Path $raizProgramFiles "Inno Setup 6\ISCC.exe"
+            }
+        }
         foreach ($caminho in $caminhosIscc) {
             if (Test-Path $caminho) {
                 $Iscc = $caminho

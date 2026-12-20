@@ -1,428 +1,298 @@
-# OCR de capturas de tela (Windows)
+# OCR de capturas de tela (Windows, macOS e Linux)
 
-Pressione **Print Screen** ou **Win + Shift + S** (ou **Ctrl + Win + S**) e o
-app reconhece o texto da imagem que estiver na área de transferência.
+Reconhece o texto de uma captura de tela e publica o resultado no console, no
+arquivo de log e/ou na área de transferência. O app fica em segundo plano:
+os atalhos colocam a imagem no clipboard, o monitor percebe a mudança, o
+Tesseract faz o OCR e o painel permite ajustar o comportamento em tempo real.
 
-O texto reconhecido é exibido no terminal (no código-fonte) ou no arquivo de
-log (no aplicativo instalado) e publicado conforme as opções do painel
-lateral: pode substituir a imagem no clipboard, ser salvo em `.txt` ou apenas
-ser exibido no diagnóstico.
+O Android ainda não faz parte desta entrega. Veja `todo-list.md` para o
+planejamento separado; não há APK nesta versão.
 
-**Alt + P** abre um painel lateral para ligar/desligar o OCR na hora. Com o
-OCR desligado, nenhum reconhecimento é executado e a captura continua sendo
-apenas uma imagem na área de transferência, pronta para colar.
+## Atalhos
+
+| Ação | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| Abrir/fechar o painel | `Alt + P` | `Cmd + Shift + P` | `Alt + P` |
+| Capturar pelo atalho do sistema | `Print Screen` | `Ctrl + Cmd + Shift + 4` | `Print Screen` |
+| Abrir o recorte do sistema | `Win + Shift + S` | — | — |
+| Abrir o recorte pelo app | `Ctrl + Win + S` | `Ctrl + Cmd + S` | `Ctrl + Alt + S` |
+
+No macOS, o painel usa `Cmd + Shift + P` porque `Option + P` pode produzir o
+caractere `π` e impedir a comparação do atalho. O atalho de captura nativo do
+macOS precisa incluir `Ctrl` para copiar a seleção em vez de salvar um arquivo.
+
+No Linux, o recorte do sistema varia por desktop. O app tenta
+`gnome-screenshot`, `spectacle`, `xfce4-screenshooter`, `maim`/`xclip` e
+`grim`/`slurp`/`wl-copy` quando você usa o atalho do próprio app.
 
 ## Requisitos
 
-### Para usar o instalador ou o pacote portátil
+### Usando um pacote pronto
 
-- Windows 10 ou 11, 64 bits.
-- Nenhuma instalação de Python ou Tesseract é necessária: o pacote inclui o
-  Tesseract e os idiomas `por+eng`.
+- **Windows 10/11 64 bits:** instalador ou ZIP portátil. O pacote inclui o
+  Tesseract, as DLLs e os idiomas `por+eng`; não precisa de Python nem de uma
+  instalação separada.
+- **macOS:** `.dmg` com o `.app`. O Tesseract e os idiomas vão embutidos.
+- **Linux:** AppImage. O Tesseract e os idiomas vão embutidos; para clipboard
+  de imagem, instale `wl-clipboard` (Wayland) ou `xclip` (X11). O `xsel` não
+  lê imagens; ele só serve para copiar texto no X11.
 
-### Para rodar a partir do código-fonte
+Os builds atuais não são assinados. No Windows, o SmartScreen pode pedir
+confirmação; no macOS, o Gatekeeper pode bloquear um build baixado da internet
+até você liberar em **Ajustes do Sistema > Privacidade e Segurança**.
 
-- Python 3.10+ (testado com Python 3.13).
-- Tesseract-OCR instalado.
+### Rodando pelo código-fonte
 
-A interface usa `tkinter`, que acompanha o Python oficial do Windows.
-
-O app usa o **Tesseract** como único motor de OCR. Ele é acessado pelo
-`pytesseract`; o reconhecimento fica isolado em `ocr.py`.
-
-Para instalar o Tesseract no Windows, use o instalador oficial
-(<https://github.com/UB-Mannheim/tesseract/wiki>) ou o winget:
-
-```powershell
-winget install --id UB-Mannheim.TesseractOCR
-```
-
-Marque os idiomas desejados no instalador (Português e Inglês). A instalação
-silenciosa do winget inclui apenas o inglês; nesse caso, adicione o arquivo
-`por.traineddata` à pasta `tessdata` da instalação (ou rode o instalador de
-novo e selecione o português).
-
-> O pacote `pytesseract` é apenas a ponte em Python. Ele não inclui o
-> executável do Tesseract.
-
-No modo instalado, o Tesseract portátil incluído tem prioridade. No
-código-fonte, o app procura o executável no `PATH` e em
-`C:\Program Files\Tesseract-OCR`; se estiver em outro lugar, ajuste
-`CAMINHO_TESSERACT` em `ocr_captura/configuracao.py`. Idiomas configurados que
-não estiverem instalados são ignorados com um aviso na inicialização.
+- Python 3.10+ (testado com 3.13).
+- Tesseract instalado no sistema, com os idiomas de `IDIOMAS_TESSERACT`
+  (`por+eng` por padrão).
+- `tkinter` para o painel:
+  - Windows: vem no Python oficial.
+  - macOS: vem no Python da python.org; com Homebrew, pode ser necessário
+    instalar `python-tk`.
+  - Linux: normalmente `python3-tk`.
+- Linux: `xclip` (X11) ou `wl-clipboard` (Wayland) para imagens; `xsel` só
+  copia texto no X11.
+- macOS: autorize o app em **Acessibilidade** e **Monitoramento de Entrada**
+  para que os atalhos globais do `pynput` funcionem.
 
 ## Instalação
 
-### Usando o instalador
+### Windows
 
-Baixe o arquivo mais recente na página **Releases** do repositório e execute
-`OCR-Capturas-<versao>-instalador.exe`. A instalação é feita apenas para o
-usuário atual, não pede senha de administrador e não instala o Tesseract no
-sistema: ele vai junto com o aplicativo.
+1. Baixe o instalador `OCR-Capturas-<versão>-instalador.exe` e execute.
+2. Ou descompacte `OCR-Capturas-<versão>-portable.zip` e rode
+   `OCR-Capturas.exe`.
+3. O atalho do menu Iniciar abre o painel (`--painel`). O app também pode
+   iniciar com o Windows em modo silencioso.
 
-O instalador cria um atalho no menu Iniciar. Esse atalho abre o painel de
-controle; o aplicativo continua rodando em segundo plano quando o painel é
-fechado. Também é possível marcar a criação de um atalho na área de trabalho e
-o início automático com o Windows.
+### macOS
 
-O instalador e o executável não têm assinatura digital. Se o Windows mostrar
-"O Windows protegeu o computador", clique em **Mais informações** e depois em
-**Executar assim mesmo**. Para distribuir sem esse aviso, é necessário assinar
-o executável com um certificado de code signing.
+1. Abra o `.dmg` e arraste **OCR de Capturas** para **Applications**.
+2. Abra o app uma vez. Como ele fica em segundo plano, use
+   `Cmd + Shift + P` para mostrar o painel.
+3. Em **Ajustes do Sistema > Privacidade e Segurança**, autorize o app em
+   **Acessibilidade** e **Monitoramento de Entrada**.
+4. Se o macOS bloquear o app, use **Abrir mesmo assim** em Privacidade e
+   Segurança. Builds de distribuição precisam de assinatura Developer ID e
+   notarização.
 
-### Usando o pacote portátil
+### Linux
 
-Baixe `OCR-Capturas-<versao>-portable.zip` na página **Releases**, extraia e
-execute `OCR-Capturas\OCR-Capturas.exe`. O pacote portátil não cria atalhos;
-use `Alt+P` para abrir o painel.
+1. Torne o AppImage executável e abra:
 
-### Rodando a partir do código-fonte
+   ```bash
+   chmod +x OCR-Capturas-<versão>-x86_64.AppImage
+   ./OCR-Capturas-<versão>-x86_64.AppImage
+   ```
 
-```powershell
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+2. Se necessário, instale as ferramentas de clipboard:
+
+   ```bash
+   # X11
+   sudo apt install xclip
+   # Wayland
+   sudo apt install wl-clipboard
+   ```
+
+3. O AppImage abre em segundo plano. Use `Print Screen` ou `Alt + P`.
+
+### Código-fonte
+
+```bash
+python -m venv .venv
+# Windows
+.venv\Scripts\python -m pip install -r requirements.txt
+# macOS/Linux
+.venv/bin/python -m pip install -r requirements.txt
+
+python app.py            # inicia em segundo plano
+python app.py --painel   # abre o painel ao iniciar
 ```
+
+No Windows, instale o Tesseract com
+`winget install UB-Mannheim.TesseractOCR`; no macOS, `brew install tesseract`
+(e os idiomas desejados); no Linux, instale `tesseract-ocr` e os pacotes de
+idioma da distribuição. Se o Tesseract não estiver no `PATH`, defina
+`CAMINHO_TESSERACT` em `ocr_captura/configuracao.py`.
 
 ## Uso
 
-```powershell
-python app.py
-```
+1. Pressione um atalho de captura. A imagem vai para a área de transferência.
+2. O app lê a imagem e executa o Tesseract.
+3. O texto aparece no console (código-fonte) ou em `ocr.log` (executável).
+4. Conforme o painel, o texto pode substituir a imagem no clipboard e/ou ser
+   salvo em `resultados_historico/`.
 
-Para abrir o painel assim que o app iniciar:
+Com o OCR desligado, a imagem continua no clipboard e nenhum reconhecimento
+é executado. Salvar o `.txt` e copiar o texto são opções independentes.
 
-```powershell
-python app.py --painel
-```
+### Painel lateral
 
-Atalhos:
+O painel tem três interruptores:
 
-| Atalho | Comportamento |
+- **OCR ativo:** liga/desliga o reconhecimento.
+- **Copiar texto:** substitui a imagem pelo texto reconhecido.
+- **Salvar histórico:** grava um `.txt` em `resultados_historico/`.
+
+As escolhas são aplicadas imediatamente e gravadas em JSON. O painel também
+mostra os atalhos da plataforma e permite encerrar o aplicativo. Se os
+atalhos globais não puderem ser registrados, o app abre o painel como
+alternativa; no Linux Wayland isso é esperado.
+
+Se o painel for fechado e o atalho não funcionar, execute o app novamente. A
+instância que já está aberta recebe um pedido e mostra o painel; nenhuma
+segunda cópia fica rodando. O pedido usa um arquivo pequeno na pasta de dados
+do usuário, removido quando o app encerra. No macOS, isso também funciona com
+`open -n -a "OCR de Capturas" --args --painel`.
+
+## Onde ficam os dados
+
+| Dado | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| Preferências | `%APPDATA%\OCR Capturas\preferencias.json` | `~/Library/Application Support/OCR Capturas/preferencias.json` | `$XDG_DATA_HOME/OCR Capturas/preferencias.json` (ou `~/.local/share/...`) |
+| Histórico (pacote) | `%APPDATA%\OCR Capturas\resultados_historico\` | `~/Library/Application Support/OCR Capturas/resultados_historico/` | `$XDG_DATA_HOME/OCR Capturas/resultados_historico/` |
+| Histórico (código-fonte) | `resultados_historico/` na raiz do projeto | idem | idem |
+| Log | `%LOCALAPPDATA%\OCR Capturas\ocr.log` | `~/Library/Logs/OCR Capturas/ocr.log` | `$XDG_STATE_HOME/OCR Capturas/log/ocr.log` |
+
+O histórico do código-fonte fica na raiz do projeto, independentemente do
+diretório de onde você chamou `python app.py`. Preferências e histórico não
+são apagados ao desinstalar.
+
+## Configurações
+
+As constantes ficam em `ocr_captura/configuracao.py`:
+
+| Constante | Para que serve |
 | --- | --- |
-| `Alt + P` | Abre ou fecha o painel lateral de configuração. |
-| `Print Screen` | Comportamento definido no Windows: abre a ferramenta de recorte (padrão do Windows 11) ou copia a tela inteira. |
-| `Win + Shift + S` | Abre a ferramenta de recorte nativa. |
-| `Ctrl + Win + S` | Dispara o atalho nativo `Win + Shift + S` (esse atalho não é nativo do Windows). |
+| `IDIOMAS_TESSERACT` | Idiomas do Tesseract, por exemplo `por+eng`. |
+| `CAMINHO_TESSERACT` | Caminho explícito do executável; vazio usa PATH e caminhos comuns. |
+| `ESPERA_CAPTURA_SEGUNDOS` | Tempo máximo para a imagem chegar ao clipboard. |
+| `INTERVALO_VERIFICACAO_SEGUNDOS` | Intervalo de polling durante uma captura armada. |
+| `OCR_ATIVO`, `COPIAR_RESULTADO`, `SALVAR_RESULTADO` | Valores iniciais; o painel pode alterar em runtime. |
+| `PASTA_RESULTADOS` | Nome da pasta de histórico. |
+| Constantes de imagem | Ampliação e extração de texto claro sobreposto. |
 
-Depois de selecionar a área e confirmar o recorte, aguarde a mensagem de OCR.
-No código-fonte ela aparece no terminal; no aplicativo instalado, o texto é
-copiado para o clipboard e/ou salvo, e o diagnóstico fica no arquivo de log.
+O monitor não consulta o clipboard o tempo todo. Ele só faz polling enquanto
+uma captura está armada, o que reduz o custo no macOS e no Linux.
 
-> Rodando com `python app.py`, o terminal precisa continuar aberto para os
-> atalhos e o OCR funcionarem. Se você fechar o terminal, o programa para.
-> No aplicativo instalado não há terminal: ele fica em segundo plano e é
-> encerrado pelo botão **Encerrar aplicativo** do painel (`Alt+P`).
+## Gerando os pacotes
 
-## Gerando o executável e o instalador
-
-O build é feito com **PyInstaller** (executável em pasta, `--onedir`) e
-**Inno Setup** (instalador `.exe`). O Tesseract é copiado para dentro do
-pacote; quem instala não precisa ter Python nem Tesseract.
-
-Pré-requisitos de build:
-
-- Windows 10/11 de 64 bits.
-- Python 3.10+ com o ambiente virtual do projeto.
-- Tesseract instalado na máquina de build, com os idiomas `por`, `eng` e
-  `osd` (o script valida os arquivos antes de empacotar).
-- Inno Setup 6:
-
-  ```powershell
-  winget install --id JRSoftware.InnoSetup
-  ```
-
-- Dependências de build no ambiente virtual:
-
-  ```powershell
-  .\.venv\Scripts\Activate.ps1
-  pip install -r requirements-dev.txt
-  ```
-
-Para gerar tudo:
+### Windows
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\empacotamento\build.ps1
 ```
 
-O `-ExecutionPolicy Bypass` vale só para essa execução. Se a política de
-execução do seu Windows já permitir scripts locais,
-`.\empacotamento\build.ps1` também funciona.
-
-O script:
-
-1. valida o Tesseract e os idiomas configurados em `IDIOMAS_TESSERACT`;
-2. copia uma versão portátil do Tesseract para `build/tesseract`;
-3. executa o PyInstaller com `empacotamento/ocr_capturas.spec`;
-4. cria o ZIP portátil;
-5. compila o instalador com Inno Setup.
-
-Saídas em `dist/` (a versão padrão é `1.0.0`):
-
-```text
-dist\OCR-Capturas\OCR-Capturas.exe                  pasta portátil
-dist\OCR-Capturas-1.0.0-portable.zip                pacote portátil
-dist\instalador\OCR-Capturas-1.0.0-instalador.exe   instalador
-```
-
-Opções úteis:
-
-- `-SemInstalador`: gera só a pasta portátil e o ZIP, sem Inno Setup.
-- `-PularInstalacao`: não executa `pip install` antes do build.
-- `-Versao 1.0.1`: gera os arquivos com outra versão.
+Isso copia o Tesseract e os idiomas para `build/tesseract`, gera o executável
+em `dist/OCR-Capturas/`, o ZIP portátil
+`dist/OCR-Capturas-<versão>-portable.zip` e o instalador em
+`dist/instalador/`. Para pular a instalação de dependências:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\empacotamento\build.ps1 -Versao 1.0.1
+.\empacotamento\build.ps1 -PularInstalacao -Versao 1.0.1
 ```
 
-O instalador gerado é um `.exe` do Inno Setup, não um `.msi`. Para uma
-distribuição corporativa que exija MSI, seria necessário um projeto WiX ou
-uma ferramenta como o Advanced Installer; o fluxo atual prioriza o instalador
-`.exe`, que é mais simples para um utilitário de usuário.
+O instalador usa Inno Setup (por usuário, sem admin). O mutex
+`OCR-Capturas-SingleInstance` é o mesmo do `instalador.iss`.
 
-O ícone é gerado por `empacotamento/gerar_icone.py`. O arquivo
-`empacotamento/version_info.txt` é um template: o build preenche os
-placeholders em `build/version_info.txt`, e o Inno Setup recebe a mesma versão
-por `/DMyAppVersion`. Não é preciso editar a versão em vários arquivos.
+### macOS
 
-O Tesseract é distribuído sob a licença Apache 2.0. A licença é copiada para
-`_internal\tesseract\LICENSE` dentro do executável. O instalador e o
-executável não são assinados digitalmente; para evitar o aviso do SmartScreen,
-é preciso um certificado de code signing.
+Requisitos: Xcode Command Line Tools (`otool` e `install_name_tool`),
+Tesseract com os idiomas, Python 3.10+ e `hdiutil`.
 
-## Releases automáticos no GitHub
-
-O workflow [`.github/workflows/release.yml`](.github/workflows/release.yml)
-gera e publica uma release sempre que um commit chega à branch `main`. Ele
-também pode ser iniciado manualmente pela aba **Actions** do GitHub
-(**Build e release > Run workflow**, escolhendo a branch `main`).
-
-A versão automática é:
-
-```text
-1.0.<número da execução do workflow>
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+bash empacotamento/build_macos.sh 1.0.1
 ```
 
-Por exemplo, a execução 42 publica a tag `v1.0.42`. O número sempre aumenta,
-então cada release tem uma versão própria. Para mudar a base `1.0`, edite
-`VERSAO_BASE` no início do workflow.
+O script copia o binário e as dylibs do Tesseract para
+`build/tesseract`, ajusta os caminhos com `install_name_tool`, gera
+`dist/OCR-Capturas.app` e `dist/OCR-Capturas-1.0.1.dmg`. O `.app` usa
+`LSUIElement` para ficar em segundo plano e recebe assinatura ad-hoc; para
+distribuição pública, configure Developer ID e notarização no workflow.
 
-Cada release recebe estes assets:
+### Linux
 
-```text
-OCR-Capturas-<versao>-instalador.exe
-OCR-Capturas-<versao>-portable.zip
-SHA256SUMS.txt
+Requisitos: Python 3.10+, Tesseract, `ldd`, `appimagetool` e (se quiser o
+recorte) `xclip`/`wl-clipboard`.
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+# Coloque o appimagetool no PATH ou em build/appimagetool
+bash empacotamento/build_linux.sh 1.0.1
 ```
 
-O workflow roda em `windows-latest`, instala Python, Tesseract e Inno Setup,
-baixa os modelos de idioma configurados em `IDIOMAS_TESSERACT` e executa
-`build.ps1 -Versao <versao>`. Ele precisa de permissão de escrita em
-**Contents**; o próprio workflow declara `contents: write` no token do GitHub
-Actions.
+O script copia o binário do Tesseract e as bibliotecas compartilhadas
+necessárias, roda o PyInstaller, monta um `AppDir` e gera
+`dist/OCR-Capturas-1.0.1-x86_64.AppImage`. O AppRun ajusta
+`LD_LIBRARY_PATH` e `TESSDATA_PREFIX` para o Tesseract embutido.
 
-Se a release daquela tag já existir, o workflow substitui os assets em vez de
-falhar. Isso permite reexecutar uma execução sem criar uma release duplicada.
+## Releases automáticos
 
-## Painel lateral (Alt + P)
+`.github/workflows/release.yml` roda em push para `main` e por
+`workflow_dispatch`. A versão é `1.0.<run_number>` e a tag `v<versão>`. O
+workflow constrói Windows (executável + instalador), macOS Intel e Apple
+Silicon (`.dmg`) e Linux (`x86_64.AppImage`), testa as dependências Python e
+publica os arquivos com `SHA256SUMS.txt` em uma release. Os modelos dos idiomas
+de `IDIOMAS_TESSERACT` (mais `osd`) são baixados de `tessdata_best`, e cada
+build valida o Tesseract embutido com `--list-langs`. Se a tag já existir, os
+assets são substituídos com `gh release upload --clobber`.
 
-O painel abre pela direita, fica sobre as outras janelas e fecha com `Alt + P`
-ou `Esc`. Ele tem três opções:
+## Testes
 
-- **Reconhecer texto (OCR)**: desligado, nenhum OCR é executado. A captura
-  continua sendo uma imagem na área de transferência, pronta para colar em
-  outro programa.
-- **Copiar texto reconhecido**: ligado, o texto substitui a imagem no
-  clipboard. Desligado, a imagem continua disponível.
-- **Salvar histórico em .txt**: grava o texto reconhecido na pasta de
-  resultados do usuário (veja **Onde ficam os dados** abaixo).
-
-As opções de resultado ficam desabilitadas quando o OCR está desligado. As
-alterações valem imediatamente e são salvas em:
-
-```text
-%APPDATA%\OCR Capturas\preferencias.json
+```bash
+python -m compileall -q app.py ocr_captura
+python -m pytest -q
 ```
 
-O arquivo é criado na primeira alteração feita no painel. As constantes de
-`configuracao.py` são usadas como valores padrão; se o arquivo existir, ele
-tem prioridade. Para voltar aos padrões, feche o app e apague esse arquivo.
-
-O painel também tem o botão **Encerrar aplicativo**, que fecha o app de forma
-limpa. No código-fonte ele equivale a `Ctrl+C` no terminal.
-
-## Onde ficam os dados
-
-No aplicativo instalado, os arquivos do usuário ficam fora da pasta de
-instalação:
-
-```text
-%APPDATA%\OCR Capturas\preferencias.json
-%APPDATA%\OCR Capturas\resultados_historico\
-%LOCALAPPDATA%\OCR Capturas\ocr.log
-```
-
-O log é usado principalmente porque o executável é uma aplicação de janela,
-sem console. Ele ajuda a diagnosticar se o Tesseract foi carregado e mostra o
-texto reconhecido.
-
-No código-fonte, o histórico continua sendo gravado em
-`resultados_historico/`, relativo à pasta de onde você executa `python app.py`.
-As preferências continuam em `%APPDATA%\OCR Capturas\preferencias.json`.
-Desinstalar o aplicativo não apaga preferências nem resultados.
+Os testes cobrem caminhos por plataforma, parsing de `text/uri-list`,
+descoberta do Tesseract, descrições de atalhos, preferências e funções puras
+de imagem. Testes manuais de clipboard, atalhos e painel ainda são
+necessários em cada sistema.
 
 ## Como o código está organizado
 
-O `app.py` é apenas o ponto de entrada. A implementação fica no pacote
-`ocr_captura/`, dividida por responsabilidade:
-
 ```text
-app.py                          ponto de entrada; cria as peças e inicia o app
+app.py                          ponto de entrada e inicialização
 ocr_captura/
-    configuracao.py             valores padrão que você pode ajustar
-    caminhos.py                 recursos do executável e pastas do usuário
-    preferencias.py             opções do painel, salvas em JSON
-    painel.py                   painel lateral Tkinter (Alt+P)
-    imagens.py                  conversão, ampliação e texto claro sobreposto
-    area_transferencia.py       leitura/escrita do clipboard do Windows
-    ocr.py                      reconhecimento de texto com o Tesseract
-    atalhos.py                  atalhos globais de teclado
-    captura.py                  laço principal e estado da captura
-    instancia.py                evita duas cópias do app ao mesmo tempo
-empacotamento/                  PyInstaller, Inno Setup e script de build
-.github/workflows/release.yml   build e release automáticos no GitHub
-requirements-dev.txt            dependências para gerar o executável
-GUIA_PYTHON.md                  conceitos de Python usados no projeto
+    configuracao.py             constantes ajustáveis
+    caminhos.py                 recursos do pacote e pastas nativas do usuário
+    preferencias.py             opções imutáveis + JSON
+    painel.py                   painel Tkinter e animação
+    imagens.py                  conversão, ampliação e extração de texto claro
+    area_transferencia.py       backends Windows/macOS/Linux do clipboard
+    ocr.py                      fachada do Tesseract
+    atalhos.py                  atalhos globais com pynput
+    captura_tela.py             recorte nativo por sistema
+    captura.py                  laço principal e publicação do resultado
+    instancia.py                instância única (mutex/flock)
+empacotamento/                  builds Windows, macOS e Linux
+testes/                         pytest
+.github/workflows/release.yml   matriz de build e release
 ```
 
-O fluxo de uma captura:
-
-1. `Atalhos` registra **Print Screen**, **Win+Shift+S**, **Ctrl+Win+S** e
-   **Alt+P**.
-2. Quando um atalho de captura é pressionado, `MonitorCapturas.armar()`
-   verifica se o OCR está ligado. Se estiver desligado, a imagem continua no
-   clipboard e o fluxo termina.
-3. Com o OCR ligado, `armar()` guarda a sequência atual do clipboard e um
-   prazo para a imagem chegar.
-4. O laço do monitor compara a sequência do clipboard a cada 80 ms.
-5. Quando a sequência muda e existe uma captura armada,
-   `AreaTransferencia.ler_imagem()` lê a imagem.
-6. `MotorOcr.reconhecer()` chama o Tesseract na imagem preparada.
-7. Ele também tenta extrair texto claro sobreposto (títulos e legendas) e
-   fica com o resultado mais completo.
-8. O texto é exibido e, conforme as preferências, copiado para o clipboard
-   e/ou salvo na pasta de resultados.
-
-O painel roda na thread principal (é ela que executa o `mainloop` do Tkinter);
-o monitor de capturas roda em uma thread `daemon`. O callback do `Alt+P` só
-coloca um pedido em uma fila, consumida pelo painel na thread principal.
-
-## Configurações
-
-No arquivo `ocr_captura/configuracao.py`:
-
-- `OCR_ATIVO`: se `True` (padrão), o OCR começa ligado. O painel lateral pode
-  alternar em tempo de execução.
-- `COPIAR_RESULTADO`: valor padrão de "copiar texto". Se `True`, o texto
-  reconhecido substitui a imagem no clipboard. O painel lateral pode alterar
-  em tempo de execução.
-- `SALVAR_RESULTADO`: valor padrão de "salvar histórico". Se `True`, grava o
-  texto reconhecido em um `.txt` na pasta de resultados. O painel lateral pode
-  alterar em tempo de execução.
-- `ESPERA_CAPTURA_SEGUNDOS`: tempo máximo, em segundos, para concluir o recorte.
-- `IDIOMAS_TESSERACT`: idiomas usados pelo Tesseract (ex.: `"por+eng"`). No
-  código-fonte, eles precisam estar instalados; no build, são copiados para o
-  pacote. Para usar outros idiomas no aplicativo instalado, edite esta opção,
-  instale os idiomas na máquina de build e gere o executável novamente.
-- `CAMINHO_TESSERACT`: caminho do `tesseract.exe`; vazio faz o app procurar
-  no `PATH` e na pasta padrão. No executável, o Tesseract embutido tem
-  prioridade.
-- `PASTA_RESULTADOS`: nome da pasta de resultados. No código-fonte ela é
-  relativa à pasta de onde você executa `python app.py`; no executável fica
-  em `%APPDATA%\OCR Capturas\resultados_historico`.
-- `PASTA_PREFERENCIAS`, `ARQUIVO_PREFERENCIAS`: pasta e nome do JSON de
-  preferências, dentro de `%APPDATA%`.
-- `TEXTO_CLARO_SATURACAO_MAXIMA`, `TEXTO_CLARO_BRILHO_MINIMO`: controlam a
-  máscara de texto claro/neutro sobreposto à imagem.
-- `TEXTO_CLARO_COBERTURA_MINIMA`, `TEXTO_CLARO_COBERTURA_MAXIMA`: faixa de
-  cobertura em que a máscara é aplicada; evita processar capturas comuns com
-  fundo branco ou escuro.
-- `LADO_ALVO_OCR`, `ESCALA_MAXIMA` e `FATOR_MINIMO_DE_AMPLIACAO`: controlam a
-  ampliação de capturas pequenas.
-- `TENTATIVAS_CLIPBOARD`, `INTERVALO_TENTATIVA_SEGUNDOS`: novas tentativas
-  quando o Windows mantém o clipboard bloqueado por alguns milissegundos.
-
-As opções alteradas no painel são gravadas em
-`%APPDATA%\OCR Capturas\preferencias.json` e têm prioridade sobre as
-constantes acima. Para voltar aos padrões, apague esse arquivo com o app
-fechado. No aplicativo instalado, não é possível editar
-`configuracao.py`; as opções ajustáveis continuam disponíveis no painel.
-
-## Entendendo o código
-
-Se você programa em outra linguagem e está aprendendo Python, comece pelo
-[`GUIA_PYTHON.md`](GUIA_PYTHON.md). Ele explica, com exemplos deste projeto:
-
-- módulos, pacotes e imports;
-- funções, classes, `self` e type hints;
-- `@dataclass`, `@staticmethod` e imutabilidade;
-- `with`, `try/except/finally` e locks;
-- threads, callbacks, filas e por que o estado da captura tem um `Lock`;
-- Tkinter, `mainloop` e por que os widgets ficam na thread principal;
-- list comprehensions e generator expressions;
-- o caminho completo de uma captura, arquivo por arquivo.
+Contratos principais: `MotorOcr.reconhecer(imagem)`,
+`AreaTransferencia.ler_imagem()`, `Atalhos(ao_armar, ao_abrir_painel)`,
+`GerenciadorPreferencias.atuais()`, `PainelLateral.alternar()` e
+`MonitorCapturas.executar()`.
 
 ## Problemas comuns
 
-- **Instalei, mas não vejo janela**: o app roda em segundo plano. Clique no
-  atalho **OCR de Capturas** do menu Iniciar, que abre o painel, ou pressione
-  `Alt+P`. O diagnóstico fica em
-  `%LOCALAPPDATA%\OCR Capturas\ocr.log`.
-- **O Windows bloqueou o instalador**: ele não tem assinatura digital. Clique
-  em **Mais informações** e depois em **Executar assim mesmo**. Para eliminar
-  o aviso, assine o executável e o instalador com um certificado de code
-  signing.
-- **Onde estão os resultados e o log**: no aplicativo instalado, o histórico
-  fica em `%APPDATA%\OCR Capturas\resultados_historico\` e o log em
-  `%LOCALAPPDATA%\OCR Capturas\ocr.log`. Veja **Onde ficam os dados**.
-- **Abri o app duas vezes**: a segunda cópia mostra um aviso e encerra. Use
-  `Alt+P` para abrir o painel da cópia que já está rodando.
-- **Como desinstalar**: use **Configurações > Aplicativos > Aplicativos
-  instalados > OCR de Capturas > Desinstalar**, ou o atalho de desinstalação
-  do menu Iniciar. Preferências e resultados não são apagados.
-- **Os atalhos não funcionam**: no código-fonte, execute o terminal como
-  administrador, principalmente se o app em foco também estiver elevado. No
-  aplicativo instalado, execute o atalho como administrador se precisar capturar
-  janelas elevadas. Alguns jogos que usam entrada direta (raw input) podem não
-  ser capturados.
-- **Alt + P não abre o painel**: verifique se outro programa usa o mesmo
-  atalho global. Alguns aplicativos elevados também podem impedir o hook de
-  teclado de receber a combinação; nesse caso, execute o app como administrador.
-- **Print Screen não copia nada**: no Windows 11, por padrão, ele abre a
-  ferramenta de recorte. Se a opção estiver desativada, verifique se o Windows
-  está configurado para copiar a tela para a área de transferência.
-- **Nenhum texto é reconhecido**: veja a mensagem de inicialização (no
-  terminal ou em `%LOCALAPPDATA%\OCR Capturas\ocr.log`) para saber se o
-  Tesseract foi carregado. Confirme os idiomas com
-  `tesseract --list-langs`.
-- **O Tesseract não é usado**: a mensagem de inicialização avisa quando o
-  `pytesseract` ou o executável do Tesseract não foram encontrados. No
-  aplicativo instalado, o Tesseract vai em
-  `_internal\tesseract\tesseract.exe`; se ele estiver ausente, reinstale o
-  aplicativo. No código-fonte, rode
-  `& "C:\Program Files\Tesseract-OCR\tesseract.exe" --list-langs` (ou
-  `tesseract --list-langs`, se ele estiver no `PATH`) para ver os idiomas
-  instalados e confirme se eles batem com `IDIOMAS_TESSERACT`. Se o
-  executável estiver fora do `PATH`, defina `CAMINHO_TESSERACT`.
-- **`Ctrl + Win + S`**: como não é um atalho nativo, o app dispara
-  `Win + Shift + S` por software. Se preferir o atalho nativo, use
-  `Win + Shift + S` diretamente.
-- **A tela de recorte não abre**: às vezes o Windows acumula processos
-  travados do Snipping Tool. Feche-os e tente de novo:
+| Sintoma | O que verificar |
+| --- | --- |
+| Atalhos não funcionam | macOS: Acessibilidade/Monitoramento de Entrada. Linux: Wayland pode bloquear hooks globais; use o painel ou execute o app novamente para reabri-lo. |
+| OCR indisponível | Tesseract no PATH, idiomas instalados e `CAMINHO_TESSERACT`. No pacote, confira `_internal/tesseract/tessdata`. |
+| Imagem não chega | Linux: instale `xclip` (X11) ou `wl-clipboard` (Wayland); `xsel` só copia texto. Recorte pelo app depende das ferramentas listadas acima. |
+| Painel não abre | Verifique `tkinter` no Python. No macOS, o app pode estar em segundo plano; use `Cmd+Shift+P`. Se o atalho não estiver autorizado, execute o app novamente; no macOS, `open -n -a "OCR de Capturas" --args --painel`. A instância ativa mostra o painel. |
+| Gatekeeper/SmartScreen | Builds não assinados: libere manualmente ou assine/notarize para distribuição. |
+| Wayland | Hooks globais não são portáveis. O app avisa e abre o painel; se fechá-lo, execute o app novamente. Os atalhos do ambiente continuam funcionando. |
+| Cancelar captura | O monitor aguarda até `ESPERA_CAPTURA_SEGUNDOS`; a próxima captura substitui a anterior. |
 
-  ```powershell
-  Get-Process SnippingTool -ErrorAction SilentlyContinue | Stop-Process -Force
-  ```
+## Licença do Tesseract
 
-  Se continuar, repare o aplicativo em **Configurações > Aplicativos >
-  Aplicativos instalados > Snipping Tool > Opções avançadas > Reparar**
-  (ou **Redefinir**).
+O Tesseract é distribuído sob Apache 2.0. Nos pacotes, a licença fica em
+`_internal/tesseract/LICENSE` (Windows/Linux) ou dentro do `.app`; mantenha
+esse arquivo ao redistribuir.

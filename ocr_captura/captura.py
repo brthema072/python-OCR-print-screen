@@ -9,7 +9,7 @@ from datetime import datetime
 from PIL import Image
 
 from .area_transferencia import AreaTransferencia
-from .atalhos import Atalhos
+from .atalhos import Atalhos, descricoes_atalhos
 from .caminhos import pasta_resultados
 from .configuracao import (
     ESPERA_CAPTURA_SEGUNDOS,
@@ -17,6 +17,12 @@ from .configuracao import (
 )
 from .ocr import MotorOcr
 from .preferencias import GerenciadorPreferencias
+
+
+FabricaAtalhos = Callable[
+    [Callable[[str], None], Callable[[], None]],
+    Atalhos,
+]
 
 
 @dataclass(frozen=True)
@@ -52,11 +58,15 @@ class MonitorCapturas:
         area: AreaTransferencia,
         preferencias: GerenciadorPreferencias,
         ao_abrir_painel: Callable[[], None],
+        criar_atalhos: FabricaAtalhos | None = None,
     ) -> None:
         self._motor = motor
         self._area = area
         self._preferencias = preferencias
-        self._atalhos = Atalhos(self.armar, ao_abrir_painel)
+        # A fábrica permite injetar um backend de atalhos em testes ou em uma
+        # plataforma futura. O padrão continua sendo o Atalhos multiplataforma.
+        fabrica = criar_atalhos or Atalhos
+        self._atalhos = fabrica(self.armar, ao_abrir_painel)
         self._lock = threading.Lock()
         self._captura: CapturaArmada | None = None
         self._parar = threading.Event()
@@ -172,7 +182,7 @@ class MonitorCapturas:
             if not pasta.exists():
                 pasta.mkdir(parents=True, exist_ok=True)
 
-            nome = datetime.now().strftime("ocr_%Y-%m-%d_%H-%M.txt")
+            nome = datetime.now().strftime("ocr_%Y-%m-%d_%H-%M-%S.txt")
 
             caminho = pasta / nome
 
@@ -184,8 +194,9 @@ class MonitorCapturas:
         print(f"[OCR] Texto salvo em {caminho}")
 
     def parar(self) -> None:
-        """Pede ao laço que termine na próxima verificação."""
+        """Pede ao laço que termine e encerra o listener de atalhos."""
         self._parar.set()
+        self._atalhos.parar()
 
     def executar(self) -> None:
         """Registra os atalhos e fica observando a área de transferência."""
@@ -193,35 +204,35 @@ class MonitorCapturas:
 
         preferencias = self._preferencias.atuais()
         estado = "ligado" if preferencias.ocr_ativo else "desligado"
-        print("[OCR] Atalhos ativos: Print Screen | Win+Shift+S | Ctrl+Win+S")
-        print("[OCR] Painel de configuração: Alt+P")
+        print("[OCR] Atalhos ativos:")
+        for descricao, tecla in descricoes_atalhos():
+            print(f"[OCR]   {tecla}: {descricao}")
         print(f"[OCR] OCR {estado}.")
 
         if preferencias.ocr_ativo:
-            print("[OCR] Pronto. Pressione Print Screen ou Win+Shift+S.")
+            print("[OCR] Pronto. Use um atalho de captura para começar.")
         else:
             print(
                 "[OCR] Pronto. As capturas serão mantidas como imagem na "
                 "área de transferência."
             )
 
-        print("[OCR] Pressione Ctrl+C ou use o painel (Alt+P) para encerrar.")
-
-        ultima_sequencia = self._area.sequencia()
+        print("[OCR] Pressione Ctrl+C ou use o painel para encerrar.")
 
         # Event.wait devolve True quando `parar()` é chamado e encerra o laço
         # sem esperar o intervalo inteiro.
         while not self._parar.wait(INTERVALO_VERIFICACAO_SEGUNDOS):
             self._cancelar_se_expirou()
 
-            sequencia = self._area.sequencia()
-            if sequencia == ultima_sequencia:
+            captura = self._captura_atual()
+            if captura is None:
+                # Sem captura armada não há motivo para consultar o clipboard.
+                # Isso é importante no macOS/Linux, onde a detecção de
+                # mudanças pode custar uma chamada externa.
                 continue
 
-            ultima_sequencia = sequencia
-
-            captura = self._captura_atual()
-            if captura is None or sequencia == captura.sequencia_base:
+            sequencia = self._area.sequencia()
+            if sequencia == captura.sequencia_base:
                 continue
 
             imagem = self._area.ler_imagem()
@@ -233,7 +244,3 @@ class MonitorCapturas:
 
             self._concluir(captura)
             self._processar(imagem)
-
-            # O texto copiado no final do OCR também muda a sequência.
-            # Atualizamos para não confundir isso com uma nova captura.
-            ultima_sequencia = self._area.sequencia()

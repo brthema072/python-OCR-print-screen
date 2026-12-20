@@ -34,8 +34,8 @@ Name: "desktopicon"; Description: "Criar um atalho na área de trabalho"; GroupD
 Name: "iniciarcomwindows"; Description: "Iniciar o OCR de Capturas com o Windows"; GroupDescription: "Inicialização:"; Flags: unchecked
 
 [Files]
+; O build.ps1 copia o LEIA-ME.txt para dist\OCR-Capturas antes de compilar.
 Source: "..\dist\OCR-Capturas\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "LEIA-ME.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\OCR de Capturas"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--painel"; Comment: "Abrir o painel de controle"

@@ -1,5 +1,12 @@
 # Tarefa: salvar o texto reconhecido em um arquivo
 
+> **Nota:** esta versão do projeto já implementa o salvamento. O texto abaixo
+> continua útil como exercício guiado, mas os nomes atuais são
+> `Preferencias.salvar_resultado`, `caminhos.pasta_resultados()` e
+> `SALVAR_RESULTADO`. O caminho não depende mais do diretório de onde o app
+> foi iniciado: no código-fonte fica na raiz do projeto e, no pacote, na pasta
+> nativa de dados do usuário.
+
 > **Nível:** iniciante
 >
 > **Tempo estimado:** 30 a 45 minutos
@@ -123,8 +130,9 @@ Adicione estas duas constantes:
 # Se True, salva o texto reconhecido em um arquivo .txt.
 SALVAR_RESULTADO = True
 
-# Pasta onde os arquivos serão salvos. O caminho é relativo à pasta de onde
-# você executa `python app.py`. A pasta é criada automaticamente.
+# Pasta onde os arquivos serão salvos. No código-fonte, fica na raiz do
+# projeto; no pacote, na pasta de dados do usuário. A pasta é criada
+# automaticamente.
 PASTA_RESULTADOS = "resultados"
 ```
 

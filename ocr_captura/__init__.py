@@ -9,8 +9,9 @@ guarda as partes internas, separadas por responsabilidade:
 - area_transferencia.py: leitura/escrita da área de transferência;
 - ocr.py: reconhecimento de texto com o Tesseract;
 - atalhos.py: atalhos globais de teclado;
+- captura_tela.py: abertura da ferramenta nativa de recorte em cada sistema;
 - preferencias.py: opções alteráveis no painel, salvas em JSON;
-- painel.py: painel lateral (Alt+P) que edita as preferências;
+- painel.py: painel lateral que edita as preferências;
 - captura.py: laço principal que liga todas as peças;
-- instancia.py: impede duas cópias do app ao mesmo tempo.
+- instancia.py: impede duas cópias e reabre o painel da instância ativa.
 """

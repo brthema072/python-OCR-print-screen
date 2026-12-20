@@ -26,7 +26,7 @@ atalho de teclado
 MonitorCapturas.armar()          verifica se o OCR está ligado
        |
        v
-laço do monitor (a cada 80 ms)   compara a sequência do clipboard
+laço do monitor (a cada 80 ms)   só enquanto a captura está armada
        |
        v
 AreaTransferencia.ler_imagem()   pega a imagem do clipboard
@@ -37,7 +37,7 @@ MotorOcr.reconhecer()            Tesseract
        v
 console/log + resultado          copia e/ou salva conforme as preferências
 
-atalho Alt+P
+atalho do painel
        |
        v
 PainelLateral.alternar()         coloca um pedido na fila
@@ -340,14 +340,18 @@ except OcrIndisponivelError as erro:
 Isso é intencional. Erros esperados têm uma mensagem amigável; bugs
 inesperados continuam mostrando o traceback, o que ajuda a diagnosticar.
 
-O `finally` aparece em `_copiar_texto_uma_vez`:
+O `finally` aparece no backend Windows de `area_transferencia.py`:
 
 ```python
-win32clipboard.OpenClipboard()
+self._clipboard.OpenClipboard()
 try:
-    ...
+    self._clipboard.EmptyClipboard()
+    self._clipboard.SetClipboardText(
+        texto,
+        self._constantes.CF_UNICODETEXT,
+    )
 finally:
-    win32clipboard.CloseClipboard()
+    self._clipboard.CloseClipboard()
 ```
 
 O `finally` executa mesmo se o código do `try` falhar. Assim o clipboard nunca
@@ -363,10 +367,10 @@ except Exception:
     ...
 ```
 
-O `pywin32` pode lançar tipos diferentes conforme o motivo da falha. Como a
-estratégia é "tentar de novo algumas vezes", não importa o tipo exato. Em
-geral, capturar `Exception` é um cheiro de código ruim; aqui há um comentário
-explicando a decisão.
+Os backends externos (`pywin32`, `pbcopy`, `xclip`, `wl-copy`) podem lançar
+tipos diferentes conforme o motivo da falha. Como a estratégia é "tentar de
+novo algumas vezes", não importa o tipo exato. Em geral, capturar `Exception`
+é um cheiro de código ruim; aqui há um comentário explicando a decisão.
 
 ---
 
@@ -406,10 +410,12 @@ Este app tem mais de uma thread:
 - a thread principal executa o `mainloop` do Tkinter, que mantém o painel
   lateral;
 - uma thread `daemon` executa `MonitorCapturas.executar()` e o laço `while`;
-- a biblioteca `keyboard` executa os callbacks dos atalhos em uma thread
+- a biblioteca `pynput` executa os callbacks dos atalhos em uma thread
   interna dela;
-- `Ctrl+Win+S` cria uma thread extra para esperar o usuário soltar as teclas
-  antes de enviar `Win+Shift+S`.
+- o atalho de recorte pelo app cria uma thread extra para esperar o usuário
+  soltar as teclas antes de abrir a ferramenta nativa;
+- uma thread `daemon` observa o arquivo de pedido de reabertura do painel
+  quando o app é executado novamente.
 
 ### Callback
 
@@ -417,21 +423,27 @@ Um **callback** é uma função passada para outra pessoa chamar depois. Em
 `captura.py`:
 
 ```python
-self._atalhos = Atalhos(self.armar, ao_abrir_painel)
+fabrica = criar_atalhos or Atalhos
+self._atalhos = fabrica(self.armar, ao_abrir_painel)
 ```
 
 Estamos passando os métodos `armar` e `alternar` como valores. `Atalhos`
 guarda essas funções e as chama quando um atalho é pressionado:
 
 ```python
-keyboard.add_hotkey("print screen", lambda: self._ao_armar("Print Screen"))
+from pynput import keyboard
+
+atalho = keyboard.HotKey(
+    [keyboard.Key.print_screen],
+    lambda: self._ao_armar("Print Screen"),
+)
 ```
 
 `self.armar` é um **bound method**: já sabe qual é o `self`, então não precisa
 receber o monitor como argumento.
 
 `lambda` cria uma função anônima de uma linha. Aqui ela é necessária porque
-`add_hotkey` chama o callback sem argumentos, mas queremos passar a origem
+o `HotKey` chama o callback sem argumentos, mas queremos passar a origem
 `"Print Screen"`.
 
 ### Thread daemon
@@ -491,7 +503,7 @@ ser protegida como uma unidade.
 
 O Tkinter não é seguro para acesso concorrente. A regra do projeto é: **todos
 os widgets são criados e alterados na thread principal**. O callback do
-`Alt+P` roda na thread do `keyboard`, então ele não pode chamar
+atalho do painel roda na thread do `pynput`, então ele não pode chamar
 `root.deiconify()` diretamente. Em `painel.py`, ele só coloca um pedido na
 fila:
 
@@ -526,6 +538,37 @@ O interruptor do painel é um `tk.Canvas` pequeno. Em vez de usar o
 `create_rectangle`; isso mantém as cores do tema iguais no Windows. O evento
 de clique só troca o valor e chama o callback que atualiza
 `GerenciadorPreferencias`.
+
+### Segunda instância e arquivo de pedido
+
+Se o app já está aberto, executá-lo de novo não deve criar outra cópia. A
+segunda execução precisa avisar a primeira sem tocar no Tkinter dela. Em
+`instancia.py`, a segunda cópia grava um arquivo pequeno na pasta de dados do
+usuário e encerra:
+
+```python
+temporario.write_text("abrir_painel", encoding="utf-8")
+os.replace(temporario, self._caminho)
+```
+
+`os.replace` renomeia o arquivo de uma vez. Assim, a primeira instância nunca
+enxerga um arquivo pela metade: ou o pedido ainda não existe, ou já está
+completo. A primeira instância mantém uma thread `daemon` que espera pelo
+intervalo e verifica o arquivo:
+
+```python
+while not self._parar.wait(self._intervalo):
+    if self._consumir():
+        ao_receber()
+```
+
+Quando o arquivo aparece, a thread o remove e chama o callback recebido. No
+`app.py`, esse callback é `painel.abrir`, que só coloca um pedido na fila do
+Tkinter. A thread da instância nunca mexe em widgets diretamente.
+
+O `_parar` é um `threading.Event`: `wait(intervalo)` dorme pelo intervalo e
+devolve `True` assim que `parar()` chama `set()`. Isso encerra a thread logo
+no fechamento do app, sem esperar o próximo ciclo.
 
 ---
 
@@ -668,38 +711,50 @@ inteira branca.
 As bibliotecas externas precisam estar instaladas no ambiente virtual. As da
 biblioteca padrão já vêm com o Python:
 
-- **`tkinter`**: interface gráfica do painel lateral. É da biblioteca padrão e
-  acompanha o Python oficial do Windows. O `mainloop` roda na thread
-  principal.
-- **`json`**: lê e grava o arquivo de preferências em
-  `%APPDATA%\OCR Capturas\preferencias.json`.
-- **`ctypes`**: chama funções do Windows que não têm equivalente em Python,
-  como `CreateMutexW` (instância única) e `MessageBoxW` (aviso da segunda
-  cópia).
-- **`win32clipboard` / `win32con`** (pacote `pywin32`): acessam a área de
-  transferência. `GetClipboardSequenceNumber()` devolve um número que muda a
-  cada alteração; é assim que o app detecta uma nova captura sem ficar
-  comparando imagens.
-- **`keyboard`**: registra atalhos globais com `add_hotkey`, verifica teclas
-  com `is_pressed` e envia combinações com `send`. Ela instala um hook de
-  teclado no Windows; por isso às vezes é preciso executar como administrador.
+- **`tkinter`**: interface gráfica do painel lateral. É da biblioteca padrão;
+  no Linux pode exigir `python3-tk` e no macOS com Homebrew pode exigir
+  `python-tk`. O `mainloop` roda na thread principal.
+- **`json`**: lê e grava o arquivo de preferências na pasta de dados do
+  usuário (veja a seção 16.3).
+- **`ctypes`**: chama APIs nativas do Windows, como `CreateMutexW` (instância
+  única) e `MessageBoxW` (aviso quando o pedido de reabertura não pôde ser
+  gravado).
+- **`fcntl`**: trava de arquivo usada no macOS e no Linux para a instância
+  única. Não existe no Windows, por isso o import é feito só dentro da classe
+  POSIX.
+- **`win32clipboard` / `win32con`** (pacote `pywin32`): backend de clipboard
+  do Windows. `GetClipboardSequenceNumber()` devolve um número que muda a cada
+  alteração.
+- **`AppKit`** (PyObjC): backend do macOS; `NSPasteboard.changeCount()` tem o
+  mesmo papel do contador do Windows.
+- **`pynput`**: registra atalhos globais no Windows, macOS e Linux/X11. No
+  macOS exige permissão de Acessibilidade/Monitoramento de Entrada; no
+  Wayland pode não receber eventos, e o app abre o painel como alternativa.
+- **`platformdirs`**: escolhe as pastas nativas de dados e log em cada
+  sistema. Preserva `%APPDATA%\OCR Capturas` no Windows.
 - **`pytesseract`**: ponte Python para o executável do Tesseract, o motor de
-  OCR. Não inclui o executável nem os arquivos de idioma; no executável do
-  projeto, o Tesseract é copiado à parte para `_internal/tesseract`.
+  OCR. Não inclui o executável nem os arquivos de idioma; no pacote, o
+  Tesseract é copiado à parte para `_internal/tesseract`.
 - **`numpy`**: arrays numéricos usados para calcular a máscara de texto claro
   (brilho e saturação) e localizar as linhas de texto.
 - **`Pillow`**: manipulação de imagens e leitura do clipboard.
 
-A maioria dessas bibliotecas usa extensões nativas (C/C++), não são Python
-puro. Por isso a instalação pode variar conforme a versão do Python e do
-Windows.
+A maioria dessas bibliotecas usa extensões nativas (C/C++). Por isso a
+instalação pode variar conforme o sistema e a versão do Python. O
+`requirements.txt` usa marcadores de plataforma, por exemplo
+`pywin32; sys_platform == "win32"` e
+`pyobjc-framework-Cocoa; sys_platform == "darwin"`.
 
 Ferramentas de build, que não entram no aplicativo:
 
-- **PyInstaller**: transforma o pacote Python e suas dependências em
-  `OCR-Capturas.exe` e na pasta `_internal`.
-- **Inno Setup**: embrulha a pasta gerada em um instalador `.exe` por usuário.
-- **Pillow** (de novo): também gera o ícone em `empacotamento/gerar_icone.py`.
+- **PyInstaller**: transforma o pacote Python e suas dependências no
+  executável e na pasta `_internal`.
+- **Inno Setup** (Windows): embrulha a pasta gerada em um instalador `.exe`
+  por usuário.
+- **`hdiutil`** (macOS): cria o `.dmg`.
+- **`appimagetool`** (Linux): cria o AppImage.
+- **Pillow** (de novo): também gera os ícones `.ico`, `.icns` e `.png` em
+  `empacotamento/gerar_icone.py`.
 
 ---
 
@@ -712,11 +767,12 @@ Ferramentas de build, que não entram no aplicativo:
 5. **`ocr_captura/area_transferencia.py`** — classes com métodos pequenos,
    retry e `try/finally`.
 6. **`ocr_captura/ocr.py`** — o carregamento do Tesseract e a escolha do texto.
-7. **`ocr_captura/atalhos.py`** — callbacks, threads e `lambda`.
-8. **`ocr_captura/painel.py`** — Tkinter, fila, Canvas e animação.
-9. **`ocr_captura/captura.py`** — o laço principal, o lock e o estado.
-10. **`ocr_captura/instancia.py`** — `ctypes` e o mutex de instância única.
-11. **`app.py`** — a montagem final, o log e o ciclo de vida das threads.
+7. **`ocr_captura/atalhos.py`** — `pynput`, callbacks, normalização e threads.
+8. **`ocr_captura/captura_tela.py`** — recorte nativo por sistema.
+9. **`ocr_captura/painel.py`** — Tkinter, fila, Canvas e animação.
+10. **`ocr_captura/captura.py`** — o laço principal, o lock e o estado.
+11. **`ocr_captura/instancia.py`** — mutex/flock e pedido de reabertura do painel.
+12. **`app.py`** — a montagem final, o log e o ciclo de vida das threads.
 
 Ao ler, faça perguntas como:
 
@@ -818,9 +874,10 @@ a manter o projeto consistente.
 ### 7. Mudar o visual do painel
 
 Em `ocr_captura/painel.py`, altere `LARGURA_PAINEL` ou as constantes `COR_*`.
-Rode o app, pressione `Alt+P` e veja o resultado. O layout usa `pack`, então
-os cartões se ajustam à largura automaticamente. Evite tocar em widgets fora
-da thread principal.
+Rode o app, pressione o atalho do painel (`Alt+P` no Windows/Linux ou
+`Cmd+Shift+P` no macOS) e veja o resultado. O layout usa `pack`, então os
+cartões se ajustam à largura automaticamente. Evite tocar em widgets fora da
+thread principal.
 
 ---
 
@@ -850,9 +907,11 @@ da thread principal.
 | **Mutex** | Objeto nomeado do Windows usado para garantir instância única. |
 | **Modo congelado** | Código rodando dentro do executável (`sys.frozen`), sem o Python do sistema. |
 | **`_MEIPASS`** | Pasta onde o PyInstaller coloca os recursos do executável. |
-| **PyInstaller** | Ferramenta que cria o `.exe` e a pasta `_internal`. |
+| **PyInstaller** | Ferramenta que cria o executável e a pasta `_internal`. |
 | **Inno Setup** | Ferramenta que gera o instalador `.exe` do Windows. |
-| **Clipboard** | Área de transferência do Windows. |
+| **DMG** | Imagem de disco usada para distribuir o `.app` no macOS. |
+| **AppImage** | Arquivo executável único usado para distribuir o app no Linux. |
+| **Clipboard** | Área de transferência do sistema. |
 | **OCR** | Reconhecimento óptico de caracteres. |
 
 Se algum trecho ainda parecer mágico, uma boa técnica é isolar a função em um
@@ -865,16 +924,22 @@ de aprendizado.
 ## 16. Do código-fonte ao executável
 
 Até aqui, o app sempre rodou com `python app.py`. Para entregar o programa a
-outra pessoa, o projeto usa **PyInstaller** e **Inno Setup**. O resultado é:
+outra pessoa, o projeto usa **PyInstaller** e scripts específicos de cada
+sistema:
 
 ```text
-dist/OCR-Capturas/OCR-Capturas.exe   programa + pasta _internal
-dist/instalador/...-instalador.exe   instalador do Windows
+Windows: dist/OCR-Capturas/OCR-Capturas.exe + _internal/
+         dist/OCR-Capturas-<versão>-portable.zip
+         dist/instalador/OCR-Capturas-<versão>-instalador.exe
+macOS:   dist/OCR-Capturas.app
+         dist/OCR-Capturas-<versão>.dmg
+Linux:   dist/OCR-Capturas/
+         dist/OCR-Capturas-<versão>-x86_64.AppImage
 ```
 
-O PyInstaller cria uma pasta `_internal` com as bibliotecas, o interpretador
-Python e os dados. O `OCR-Capturas.exe` é o ponto de entrada; ele não precisa
-de Python instalado na máquina de destino.
+O PyInstaller não faz compilação cruzada: cada pacote precisa ser gerado no
+próprio sistema. O workflow do GitHub Actions usa runners Windows, macOS Intel,
+macOS Apple Silicon e Linux para cobrir isso.
 
 ### 16.1 `sys.frozen` e `sys._MEIPASS`
 
@@ -902,9 +967,16 @@ em vez de repetir `sys._MEIPASS`.
 
 ### 16.2 Tesseract embutido e `TESSDATA_PREFIX`
 
-O instalador não instala o Tesseract no sistema. O build copia
-`tesseract.exe`, as DLLs e os idiomas para `_internal/tesseract`. Na
-inicialização, `pasta_tesseract_embutido()` devolve esse caminho e configura:
+O pacote não instala o Tesseract no sistema. O build copia o binário e os
+idiomas para `_internal/tesseract`:
+
+- Windows: `tesseract.exe` e as DLLs;
+- macOS: `tesseract` e as dylibs, com `install_name_tool` ajustando os
+  caminhos;
+- Linux: `tesseract` e as bibliotecas compartilhadas, carregadas por
+  `LD_LIBRARY_PATH`.
+
+`pasta_tesseract_embutido()` configura:
 
 ```python
 os.environ["TESSDATA_PREFIX"] = str(tessdata)
@@ -914,75 +986,93 @@ O `TESSDATA_PREFIX` deve apontar para a própria pasta `tessdata`. Se apontar
 para a pasta pai, o comando `tesseract --list-langs` mostra nomes como
 `tessdata/eng`, que não batem com o valor `eng` usado pelo `pytesseract`.
 
+No macOS e no Linux, a função também prepara `DYLD_LIBRARY_PATH` ou
+`LD_LIBRARY_PATH` para que o binário encontre as bibliotecas copiadas ao lado
+dele. O Windows procura DLLs na pasta do executável automaticamente.
+
 O `MotorOcr` dá prioridade ao Tesseract embutido; se ele não existir (por
-exemplo, rodando pelo código-fonte), procura `CAMINHO_TESSERACT`, o `PATH` e a
-pasta padrão do Windows.
+exemplo, rodando pelo código-fonte), procura `CAMINHO_TESSERACT`, o `PATH` e os
+caminhos comuns de Windows, Homebrew e `/usr/bin`.
 
-### 16.3 Dados do usuário
+### 16.3 Dados do usuário em cada sistema
 
-A pasta de instalação pode ser somente leitura. Por isso, no executável:
+A pasta de instalação pode ser somente leitura. Por isso, no pacote:
 
-- o histórico vai para `%APPDATA%\OCR Capturas\resultados_historico\`;
-- as preferências vão para `%APPDATA%\OCR Capturas\preferencias.json`;
-- o log vai para `%LOCALAPPDATA%\OCR Capturas\ocr.log`.
+| Dado | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| Preferências | `%APPDATA%\OCR Capturas` | `~/Library/Application Support/OCR Capturas` | `$XDG_DATA_HOME/OCR Capturas` |
+| Histórico | `%APPDATA%\...\resultados_historico` | `~/Library/Application Support/...` | `$XDG_DATA_HOME/.../resultados_historico` |
+| Log | `%LOCALAPPDATA%\OCR Capturas\ocr.log` | `~/Library/Logs/OCR Capturas/ocr.log` | `$XDG_STATE_HOME/OCR Capturas/log/ocr.log` |
 
-No código-fonte, `pasta_resultados()` mantém a pasta relativa
-`resultados_historico/`, usada durante o desenvolvimento. Quem decide é
-`caminhos.py`, não cada módulo.
+O `platformdirs` centraliza essas escolhas. No código-fonte,
+`pasta_resultados()` aponta para a raiz do projeto, independentemente do
+diretório de onde `python app.py` foi chamado.
 
 ### 16.4 `print` sem console
 
-O executável é gerado com `--windowed`: não há console e `sys.stdout` e
-`sys.stderr` chegam como `None`. O primeiro `print` derrubaria o app. Por isso
-`app.py` começa com:
+O executável é gerado com `--windowed`: no Windows não há console e
+`sys.stdout`/`sys.stderr` podem chegar como `None`. No macOS e no Linux eles
+podem existir, mas apontar para um terminal invisível. Por isso `app.py`
+chama `_configurar_saida()` antes de qualquer `print`:
 
-```python
-def _configurar_saida() -> None:
-    if sys.stdout is not None and sys.stderr is not None:
-        return
-    # abre o log e substitui os streams que estiverem None
-```
+- abre `ocr.log` no diretório nativo de log;
+- substitui streams ausentes;
+- no executável, usa `_SaidaDupla` para escrever no stream original **e** no
+  log.
 
 Se o log não puder ser criado, a saída é descartada em `os.devnull`; o app
-continua funcionando. É por isso que o diagnóstico do aplicativo instalado
-aparece em `ocr.log`, e não em uma janela de terminal.
+continua funcionando.
 
-### 16.5 `--painel` e instância única
+### 16.5 `--painel`, instância única e notificações
 
-O executável não mostra janela ao iniciar, porque ele precisa ficar em segundo
-plano para ouvir os atalhos. O atalho do menu Iniciar passa `--painel`; o
-`app.py` coloca um pedido na fila do painel antes de chamar o `mainloop` do
-Tkinter.
+O executável não mostra janela ao iniciar, porque precisa ficar em segundo
+plano para ouvir os atalhos. `--painel` coloca um pedido na fila antes do
+`mainloop` do Tkinter. O atalho do menu Iniciar usa isso; o início automático
+usa o modo silencioso.
 
-Como o app registra atalhos globais, duas cópias atrapalhariam uma à outra.
-`instancia.py` cria um mutex nomeado com `ctypes`:
+Duas cópias atrapalhariam os atalhos. `instancia.py` usa:
 
-```python
-handle = kernel32.CreateMutexW(None, False, "OCR-Capturas-SingleInstance")
-```
+- Windows: mutex nomeado `OCR-Capturas-SingleInstance` via `ctypes`;
+- macOS/Linux: arquivo de trava com `fcntl.flock`;
+- outros sistemas: fallback sem bloqueio.
 
-Se o mutex já existe, a segunda cópia mostra um aviso e encerra. O Inno Setup
-usa o mesmo nome em `AppMutex` para pedir que o app seja fechado antes de uma
-atualização.
+A segunda cópia grava um arquivo de pedido na pasta de dados do usuário. A
+primeira instância observa esse arquivo em uma thread `daemon` e mostra o
+painel por meio de `PainelLateral.abrir()`. Se a gravação falhar, a segunda
+cópia avisa com `MessageBoxW` no Windows, `osascript` no macOS,
+`notify-send`/`zenity` no Linux e, por fim, no console. O Inno Setup usa o
+mesmo nome de mutex em `AppMutex`.
 
-### 16.6 Como reproduzir o build
+### 16.6 Como reproduzir os builds
+
+Windows:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\empacotamento\build.ps1
 ```
 
-O script valida o Tesseract da máquina de build, copia os idiomas para
-`build/tesseract`, roda o PyInstaller, cria o ZIP portátil e chama o Inno
-Setup. A versão padrão é `1.0.0`; para outra, use `-Versao 1.0.1`.
+macOS (requer Xcode Command Line Tools, Tesseract e `hdiutil`):
 
-O arquivo `empacotamento/version_info.txt` é um template com
-`__VERSAO__` e `__VERSAO_TUPLA__`. O `build.ps1` substitui esses valores e
-gera `build/version_info.txt`, que o PyInstaller usa. O Inno Setup recebe a
-mesma versão por `/DMyAppVersion=...`, e o bloco `#ifndef MyAppVersion` em
-`instalador.iss` só usa o valor padrão quando o parâmetro não é passado.
+```bash
+bash empacotamento/build_macos.sh 1.0.1
+```
+
+Linux (requer Tesseract, `ldd` e `appimagetool`):
+
+```bash
+bash empacotamento/build_linux.sh 1.0.1
+```
+
+O `build.ps1` valida o Tesseract, copia DLLs e idiomas, gera o ZIP e chama o
+Inno Setup. O `build_macos.sh` copia dylibs e monta o `.dmg`. O
+`build_linux.sh` copia bibliotecas, monta o `AppDir` e gera o AppImage.
+
+O arquivo `empacotamento/version_info.txt` é um template com `__VERSAO__` e
+`__VERSAO_TUPLA__`. O `build.ps1` substitui esses valores e gera
+`build/version_info.txt`, usado pelo PyInstaller e pelo Inno Setup.
 
 O guia completo, com os caminhos de saída e as opções, está no
-[`README.md`](README.md), seção **Gerando o executável e o instalador**.
+[`README.md`](README.md), seção **Gerando os pacotes**.
 
 ### 16.7 Release automático no GitHub
 
@@ -996,25 +1086,39 @@ on:
   workflow_dispatch:
 ```
 
-`workflow_dispatch` permite rodar manualmente pela aba **Actions**. O job usa
-`runs-on: windows-latest` e declara `permissions: contents: write` para poder
-criar a release com o token automático do GitHub.
+`workflow_dispatch` permite rodar manualmente pela aba **Actions**. O
+workflow declara `permissions: contents: write` para poder criar a release
+com o token automático do GitHub.
 
-A versão vem de `github.run_number`, que o GitHub incrementa a cada execução:
+A versão vem de `github.run_number`:
 
-```powershell
-$versao = "$env:VERSAO_BASE.${{ github.run_number }}"
+```yaml
+env:
+  VERSAO: 1.0.${{ github.run_number }}
 ```
 
-Com `VERSAO_BASE=1.0`, a execução 42 gera `1.0.42` e a tag `v1.0.42`. O
-workflow instala Tesseract e Inno Setup com Chocolatey, baixa os modelos
-`tessdata_best` dos idiomas de `IDIOMAS_TESSERACT`, roda o `build.ps1` e
-publica com a CLI `gh`:
+A execução 42 gera `1.0.42` e a tag `v1.0.42`. Os jobs baixam os modelos de
+`IDIOMAS_TESSERACT` (mais `osd`) de `tessdata_best`, instalam Tesseract e
+`appimagetool`, rodam `compileall` e `pytest`, geram os artefatos de Windows,
+macOS e Linux e publicam com a CLI `gh`:
 
-```powershell
-gh release create $tag @assets --target $env:GITHUB_SHA --generate-notes
+```bash
+gh release create "v$VERSAO" artefatos/* --target "$GITHUB_SHA" \
+  --title "OCR de Capturas $VERSAO" --generate-notes
 ```
 
 Se a release já existe, `gh release upload --clobber` substitui os assets.
 Isso deixa a execução idempotente: reexecutar o workflow não cria outra
-release para a mesma tag.
+release para a mesma tag. O workflow inclui `SHA256SUMS.txt` e builds de
+macOS Intel (`macos-15-intel`) e Apple Silicon (`macos-15`). Os scripts de
+build validam o Tesseract embutido com `--list-langs` antes de gerar o ZIP, o
+instalador, o `.dmg` ou o AppImage.
+
+### 16.8 Android
+
+O Android não é um alvo do PyInstaller e não está implementado nesta versão.
+Não existe `Print Screen`, atalho global nem clipboard de imagem no fluxo
+equivalente; o caminho correto seria `MediaProjection` com consentimento,
+serviço em primeiro plano ou compartilhamento por intent. O painel Tkinter
+também não faz parte do python-for-android. Veja `todo-list.md` para o
+planejamento separado.

@@ -1,6 +1,9 @@
-# Dependências para gerar o executável e o instalador.
+# Dependências para gerar os executáveis e rodar a suíte de testes.
 # As dependências de execução continuam em requirements.txt.
 -r requirements.txt
 
 # PyInstaller 6.11+ é a primeira versão com suporte estável ao Python 3.13.
 pyinstaller>=6.11
+
+# Testes automatizados das funções puras e das decisões por plataforma.
+pytest>=8

@@ -8,6 +8,7 @@ para o restante do app: `reconhecer(imagem)`.
 import os
 import re
 import shutil
+import sys
 from difflib import SequenceMatcher
 from pathlib import Path
 from types import ModuleType
@@ -21,6 +22,45 @@ from .imagens import extrair_regioes_texto_claro, preparar_para_ocr
 
 class OcrIndisponivelError(RuntimeError):
     """Lançado quando o Tesseract não está disponível."""
+
+
+def _candidatos_tesseract(plataforma: str | None = None) -> list[Path]:
+    """Lista caminhos comuns do Tesseract para a plataforma informada.
+
+    O parâmetro existe para testes. Em produção, a plataforma atual do Python
+    é usada. O `shutil.which` continua sendo a primeira opção; estes caminhos
+    cobrem instalações que não entram no PATH, como o Homebrew no macOS e o
+    instalador oficial no Windows.
+    """
+    sistema = plataforma or sys.platform
+
+    if sistema == "win32":
+        raizes = [
+            os.environ.get("ProgramFiles"),
+            os.environ.get("ProgramFiles(x86)"),
+            os.environ.get("LOCALAPPDATA"),
+        ]
+        return [
+            Path(raiz) / "Tesseract-OCR" / "tesseract.exe"
+            for raiz in raizes
+            if raiz
+        ]
+
+    if sistema == "darwin":
+        return [
+            Path("/opt/homebrew/bin/tesseract"),
+            Path("/usr/local/bin/tesseract"),
+            Path("/Applications/Tesseract.app/Contents/MacOS/tesseract"),
+        ]
+
+    if sistema.startswith("linux"):
+        return [
+            Path("/usr/bin/tesseract"),
+            Path("/usr/local/bin/tesseract"),
+            Path("/snap/bin/tesseract"),
+        ]
+
+    return []
 
 
 def _localizar_tesseract() -> str | None:
@@ -39,14 +79,11 @@ def _localizar_tesseract() -> str | None:
     if caminho:
         return caminho
 
-    # O instalador oficial para Windows usa esta pasta por padrão, mas nem
-    # sempre a adiciona ao PATH.
-    padrao = (
-        Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
-        / "Tesseract-OCR"
-        / "tesseract.exe"
-    )
-    return str(padrao) if padrao.exists() else None
+    for candidato in _candidatos_tesseract():
+        if candidato.is_file():
+            return str(candidato)
+
+    return None
 
 
 class MotorOcr:
@@ -63,9 +100,13 @@ class MotorOcr:
         if self._tesseract is None:
             raise OcrIndisponivelError(
                 "O Tesseract não está disponível.\n"
-                "Verifique a instalação do Tesseract-OCR, o pacote pytesseract "
-                "e os idiomas configurados (veja o README) ou defina "
-                "CAMINHO_TESSERACT em configuracao.py."
+                "Windows: instale o Tesseract-OCR (winget install "
+                "UB-Mannheim.TesseractOCR).\n"
+                "macOS: brew install tesseract.\n"
+                "Linux: instale o pacote tesseract-ocr da sua distribuição.\n"
+                "Confira também o pacote pytesseract, os idiomas configurados "
+                "(veja o README) ou defina CAMINHO_TESSERACT em "
+                "configuracao.py."
             )
 
         print(f"[OCR] Motor: Tesseract ({self._idiomas_tesseract})")
@@ -92,8 +133,8 @@ class MotorOcr:
         if caminho is None:
             print(
                 "[OCR] Tesseract não encontrado. "
-                "Instale o Tesseract-OCR ou defina CAMINHO_TESSERACT em "
-                "configuracao.py."
+                "Instale o Tesseract (winget/brew/apt) ou defina "
+                "CAMINHO_TESSERACT em configuracao.py."
             )
             return None, ""
 

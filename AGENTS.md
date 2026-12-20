@@ -14,16 +14,18 @@ certo. Preserve a estrutura existente antes de criar abstrações novas.
 
 ## 1. Visão geral
 
-Aplicativo Windows que reconhece texto de capturas de tela. Os atalhos
-colocam uma imagem na área de transferência; o app detecta a mudança, executa
-o OCR (Tesseract como único motor) e publica o resultado no console ou no log,
-em arquivo e/ou no clipboard. Um painel lateral aberto com `Alt+P` permite
+Aplicativo para Windows, macOS e Linux que reconhece texto de capturas de tela.
+Os atalhos colocam uma imagem na área de transferência; o app detecta a
+mudança, executa o OCR (Tesseract como único motor) e publica o resultado no
+console ou no log, em arquivo e/ou no clipboard. Um painel lateral aberto pelo
+atalho da plataforma (`Alt+P` no Windows/Linux, `Cmd+Shift+P` no macOS) permite
 ligar/desligar o OCR e ajustar o resultado em tempo de execução.
 
-Requisitos de execução pelo código-fonte: Windows 10/11, Python 3.10+ e
-Tesseract-OCR. O instalador e o pacote portátil não exigem Python nem
-Tesseract instalados: o Tesseract vai embutido. A interface usa `tkinter`, da
-biblioteca padrão.
+Requisitos de execução pelo código-fonte: Python 3.10+, Tesseract-OCR e
+`tkinter`. No Linux, o clipboard de imagem usa `xclip` (X11) ou
+`wl-clipboard` (Wayland); `xsel` só copia texto. Os pacotes prontos não exigem
+Python nem Tesseract instalados: o Tesseract vai embutido. O Android está
+planejado em `todo-list.md`, mas não faz parte desta entrega.
 
 ---
 
@@ -36,32 +38,37 @@ ocr_captura/
     configuracao.py             constantes e valores padrão ajustáveis
     caminhos.py                 recursos do executável e pastas do usuário
     preferencias.py             opções do painel, persistidas em JSON
-    painel.py                   painel lateral Tkinter (Alt+P)
+    painel.py                   painel lateral Tkinter
     imagens.py                  funções puras de imagem
-    area_transferencia.py       leitura/escrita do clipboard
+    area_transferencia.py       backends de clipboard Windows/macOS/Linux
     ocr.py                      reconhecimento de texto com o Tesseract
-    atalhos.py                  atalhos globais de teclado
+    atalhos.py                  atalhos globais com pynput
+    captura_tela.py             recorte nativo por sistema
     captura.py                  laço principal, estado e publicação do resultado
-    instancia.py                mutex de instância única do aplicativo
-empacotamento/                  PyInstaller, Inno Setup e script de build
+    instancia.py                instância única e reabertura do painel
+empacotamento/                  PyInstaller, Inno Setup, DMG e AppImage
 .github/workflows/release.yml   build e release automáticos no GitHub
-requirements-dev.txt            dependências para gerar o executável
+requirements.txt                dependências de execução
+requirements-dev.txt            dependências para gerar os executáveis e testar
+testes/                         testes automatizados com pytest
 GUIA_PYTHON.md                  material didático sobre o código
 README.md                       documentação para quem usa o app
+todo-list.md                    checklist da portabilidade e do Android
 ```
 
 | Módulo                  | Responsabilidade                                                                | Não deve fazer                                                          |
 | ----------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `configuracao.py`       | Somente constantes e comentários.                                               | Importar módulos do projeto, executar lógica ou guardar estado mutável. |
-| `caminhos.py`           | Caminhos de recursos (`sys._MEIPASS`) e dados do usuário no modo congelado.     | Acessar clipboard, OCR, Tkinter ou decidir o que salvar.                |
+| `caminhos.py`           | Caminhos de recursos (`sys._MEIPASS`), Tesseract embutido e dados do usuário.   | Acessar clipboard, OCR, Tkinter ou decidir o que salvar.                |
 | `preferencias.py`       | Estado runtime imutável (`Preferencias`), lock e persistência em JSON.          | Conhecer Tkinter, OCR, clipboard ou atalhos.                            |
 | `painel.py`             | Painel lateral Tkinter, animação e controles de preferência.                    | Fazer OCR, acessar clipboard ou registrar atalhos.                      |
 | `imagens.py`            | Conversão para RGB, ampliação e extração de texto claro. Prefira funções puras. | Acessar clipboard, OCR, atalhos ou arquivos de resultado.               |
 | `area_transferencia.py` | Ler imagens e copiar texto no clipboard, com retry.                             | Chamar OCR, registrar atalhos ou decidir o que fazer com o texto.       |
 | `ocr.py`                | Fachada síncrona `MotorOcr.reconhecer(imagem)` sobre o Tesseract.               | Ler clipboard, registrar atalhos ou salvar resultados.                  |
-| `atalhos.py`            | Registrar atalhos de captura e do painel e avisar via callback.                 | Conhecer `MonitorCapturas`, painel, OCR ou clipboard.                   |
+| `atalhos.py`            | Registrar atalhos com `pynput` e avisar via callback.                          | Conhecer `MonitorCapturas`, painel, OCR ou clipboard.                   |
+| `captura_tela.py`       | Abrir a ferramenta nativa de recorte de cada sistema.                          | Registrar atalhos, ler clipboard ou fazer OCR.                          |
 | `captura.py`            | Orquestrar o fluxo, proteger estado compartilhado e publicar o resultado.       | Implementar detalhes de OCR, imagem, clipboard ou interface.            |
-| `instancia.py`          | Mutex nomeado que impede duas cópias do app e aviso da segunda cópia.           | Conhecer OCR, captura, painel ou preferências.                          |
+| `instancia.py`          | Mutex/flock, pedido de reabertura do painel e aviso da segunda cópia.            | Conhecer OCR, captura, painel ou preferências.                          |
 | `app.py`                | Composition root: criar as dependências, instância única e iniciar o app.       | Conter regra de negócio ou detalhes de implementação.                   |
 
 ### Direção das dependências
@@ -73,10 +80,10 @@ app.py
        -> preferencias.py       -> caminhos.py -> configuracao.py
        -> ocr.py                -> caminhos.py, imagens.py, configuracao.py
        -> area_transferencia.py -> imagens.py, configuracao.py
-       -> atalhos.py            (independente das demais peças)
+       -> atalhos.py            -> captura_tela.py
        -> caminhos.py
-  -> caminhos.py
-  -> instancia.py               (independente das demais peças)
+  -> caminhos.py                -> platformdirs, configuracao.py
+  -> instancia.py               -> caminhos.py
 ```
 
 Regras:
@@ -96,8 +103,14 @@ Regras:
    usuário. Não use `sys._MEIPASS`, `APPDATA` ou caminhos relativos espalhados
    pelos outros módulos; no executável, o diretório de trabalho não é
    controlado pelo app.
-7. `instancia.py` não conhece o fluxo de captura; ele só cria o mutex nomeado e
-   avisa quando outra cópia já está aberta.
+7. `instancia.py` não conhece o fluxo de captura nem o painel; ele só cria o
+   mutex/arquivo de trava, observa o arquivo de pedido de reabertura e avisa
+   quando outra cópia já está aberta.
+8. `atalhos.py` pode importar `captura_tela.py`, mas não o contrário; a
+   ferramenta de recorte não registra atalhos nem conhece o monitor.
+9. Cada backend de `area_transferencia.py` encapsula as APIs e comandos da sua
+   plataforma. O restante do app não deve importar `win32clipboard`, `AppKit`,
+   `xclip` ou `wl-copy` diretamente.
 
 ### Fluxo de uma captura
 
@@ -113,10 +126,19 @@ Atalhos.registrar()
   -> console/log -> salvar .txt (se preferencias.salvar_resultado)
                  -> copiar texto (se preferencias.copiar_texto)
 
-Atalhos (Alt+P)
+Atalhos (Alt+P no Windows/Linux; Cmd+Shift+P no macOS)
   -> callback -> PainelLateral.alternar() -> fila
   -> thread principal (mainloop do Tk) -> GerenciadorPreferencias
+
+Segunda execução do app
+  -> InstanciaUnica.solicitar_abertura_painel()
+  -> arquivo de pedido na pasta do usuário
+  -> thread da instância ativa -> PainelLateral.abrir() -> fila
 ```
+
+O laço de clipboard só faz polling enquanto uma captura está armada. Fora
+disso, `AreaTransferencia.sequencia()` não deve ser chamado repetidamente,
+especialmente no macOS/Linux, onde pode executar comandos externos.
 
 Contratos públicos que devem permanecer estáveis:
 
@@ -126,12 +148,14 @@ Contratos públicos que devem permanecer estáveis:
 - `AreaTransferencia.copiar_texto(texto) -> bool`
 - `Atalhos(ao_armar, ao_abrir_painel).registrar()`
 - `GerenciadorPreferencias.atuais() -> Preferencias`
-- `PainelLateral.alternar()`, `PainelLateral.executar()`,
-  `PainelLateral.encerrar()`
+- `PainelLateral.alternar()`, `PainelLateral.abrir()`,
+  `PainelLateral.executar()`, `PainelLateral.encerrar()`
 - `MonitorCapturas.executar()`, `MonitorCapturas.parar()`
 - `caminhos.pasta_resultados() -> pathlib.Path`
 - `caminhos.pasta_tesseract_embutido() -> pathlib.Path | None`
 - `InstanciaUnica.adquirir() -> bool`
+- `InstanciaUnica.solicitar_abertura_painel() -> bool`
+- `InstanciaUnica.iniciar_atendimento(ao_abrir_painel)`
 
 Se uma feature não couber em nenhum contrato, justifique a mudança e atualize
 a documentação. Não sobrecarregue uma classe existente só para evitar criar um
@@ -149,13 +173,15 @@ módulo novo.
 | Algoritmo de conversão/ampliação/máscara        | `ocr_captura/imagens.py`            | Testes, quando existirem                                     |
 | Leitura/escrita do clipboard                    | `ocr_captura/area_transferencia.py` | `README.md`, se mudar o comportamento                        |
 | Novo motor ou idioma de OCR                     | `ocr_captura/ocr.py`                | `README.md` e `requirements.txt`, se houver dependência nova |
-| Novo atalho ou mudança na ferramenta de recorte | `ocr_captura/atalhos.py`            | `README.md`, tabela de atalhos                               |
-| Novo passo do fluxo, salvamento ou saída        | `ocr_captura/captura.py`            | `README.md`, fluxo e configurações                           |
-| Caminho de recurso ou dado do usuário           | `ocr_captura/caminhos.py`           | `README.md`, `GUIA_PYTHON.md` e este arquivo                 |
-| Instância única ou aviso de segunda cópia       | `ocr_captura/instancia.py`          | `app.py`, `empacotamento/instalador.iss`, `README.md`        |
-| Inicialização, wiring ou código de saída        | `app.py`                            | Nada além do necessário                                      |
-| Build, instalador, ícone ou metadados           | `empacotamento/`                    | `requirements-dev.txt`, `README.md` e este arquivo           |
-| Workflow, versão ou publicação de release       | `.github/workflows/release.yml`     | `empacotamento/build.ps1`, `README.md` e este arquivo        |
+| Novo atalho                                       | `ocr_captura/atalhos.py`            | `README.md`, tabela de atalhos, testes                       |
+| Ferramenta de recorte de um sistema               | `ocr_captura/captura_tela.py`       | `atalhos.py`, `README.md`                                    |
+| Backend de clipboard por sistema                  | `ocr_captura/area_transferencia.py` | `README.md`, testes de parsing/backend                       |
+| Novo passo do fluxo, salvamento ou saída          | `ocr_captura/captura.py`            | `README.md`, fluxo e configurações                           |
+| Caminho de recurso ou dado do usuário             | `ocr_captura/caminhos.py`           | `README.md`, `GUIA_PYTHON.md` e este arquivo                 |
+| Instância única, reabertura do painel ou aviso de segunda cópia | `ocr_captura/instancia.py`          | `app.py`, `empacotamento/instalador.iss`, `README.md`        |
+| Inicialização, wiring ou código de saída          | `app.py`                            | Nada além do necessário                                      |
+| Build, instalador, ícone ou metadados             | `empacotamento/`                    | `requirements-dev.txt`, `README.md` e este arquivo           |
+| Workflow, versão ou publicação de release         | `.github/workflows/release.yml`     | scripts de build dos três sistemas, `README.md` e este arquivo |
 | Novo conceito de Python usado no projeto        | `GUIA_PYTHON.md`                    | Exemplos devem refletir o código real                        |
 | Novo módulo                                     | `ocr_captura/`                      | `__init__.py`, árvore do `README.md` e este arquivo          |
 
@@ -252,37 +278,48 @@ Durante:
 Antes de concluir:
 
 - [ ] `python -m compileall -q app.py ocr_captura` passa sem erros.
+- [ ] `python -m pytest -q` passa sem erros.
 - [ ] `python app.py` inicia e mostra o motor/atalhos corretamente.
 - [ ] Fiz um teste manual de captura quando a mudança afeta o fluxo.
-- [ ] Testei `Alt+P`, os três interruptores e a persistência, se aplicável.
+- [ ] Testei o atalho do painel, os três interruptores e a persistência.
+- [ ] Testei o backend da plataforma alterada ou documentei o que ficou
+      pendente de validação nativa.
 - [ ] README foi atualizado para comportamento/configuração nova.
 - [ ] `GUIA_PYTHON.md` foi atualizado se o padrão de código mudou.
 - [ ] `ocr_captura/__init__.py` e a árvore do README incluem módulos novos.
-- [ ] Se afetou o pacote, rodei `empacotamento/build.ps1 -SemInstalador` e
-      testei o executável gerado.
+- [ ] Se afetou o pacote Windows, rodei
+      `empacotamento/build.ps1 -SemInstalador -PularInstalacao` e testei o
+      executável gerado.
 - [ ] Se afetou o instalador, testei instalar, abrir e desinstalar.
+- [ ] Se afetou macOS/Linux, validei o `.dmg`/AppImage em CI ou no sistema
+      correspondente; não presumi que o build cross-platform funciona.
 - [ ] Se afetou o workflow, validei o YAML e a versão gerada em um build local.
 - [ ] Não incluí arquivos gerados, resultados, segredos ou mudanças alheias.
 
 ### Validação
 
-```powershell
+```bash
 python -m compileall -q app.py ocr_captura
+python -m pytest -q
 python app.py
 ```
 
 Teste manual mínimo, quando aplicável:
 
-1. Pressione `Alt + P` e confirme que o painel abre e fecha.
-2. Com o OCR ligado, pressione `Print Screen` ou `Win + Shift + S`.
+1. Abra e feche o painel com o atalho da plataforma (`Alt+P` no Windows/Linux;
+   `Cmd+Shift+P` no macOS).
+2. Com o OCR ligado, use o atalho de captura da plataforma.
 3. Recorte um texto e confirme a mensagem `[OCR]` no console ou no log.
-4. Confirme o arquivo em `resultados_historico/` no código-fonte ou em
-   `%APPDATA%\OCR Capturas\resultados_historico\` no instalado, se o histórico
-   estiver ligado.
+4. Confirme o arquivo em `resultados_historico/` no código-fonte ou na pasta
+   de dados do usuário no pacote, se o histórico estiver ligado.
 5. Confirme o texto no clipboard, se "copiar texto" estiver ligado.
 6. Desligue o OCR, recorte outro texto e confirme que a imagem continua no
    clipboard.
 7. Feche e reabra o app e confirme que as escolhas do painel foram mantidas.
+
+No Linux Wayland, registre explicitamente que os atalhos globais podem não
+funcionar; o painel deve abrir como alternativa. No macOS, registre se as
+permissões de Acessibilidade/Monitoramento de Entrada foram concedidas.
 
 Testes automatizados são bem-vindos, especialmente para funções puras de
 `imagens.py`. Quando existirem, coloque-os em `testes/` e rode com
@@ -341,7 +378,10 @@ working tree e informe o que mudou e como validar.
 
 ## 8. Empacotamento e distribuição
 
-O produto para outros usuários é gerado por `empacotamento/build.ps1`:
+Os produtos são gerados no próprio sistema operacional; o PyInstaller não
+faz compilação cruzada.
+
+Windows (`empacotamento/build.ps1`):
 
 1. valida o Tesseract instalado na máquina de build e os idiomas de
    `IDIOMAS_TESSERACT`, acrescentando `osd`;
@@ -349,8 +389,25 @@ O produto para outros usuários é gerado por `empacotamento/build.ps1`:
    `build/tesseract` (pasta ignorada pelo Git);
 3. roda o PyInstaller com `empacotamento/ocr_capturas.spec`, em modo
    `--onedir` e `--windowed`;
-4. cria `dist/OCR-Capturas-<versao>-portable.zip`;
-5. compila `dist/instalador/OCR-Capturas-<versao>-instalador.exe` com Inno Setup.
+4. copia `empacotamento/LEIA-ME.txt` para `dist/OCR-Capturas` e cria
+   `dist/OCR-Capturas-<versao>-portable.zip`;
+5. compila `dist/instalador/OCR-Capturas-<versao>-instalador.exe` com Inno
+   Setup, que instala a pasta inteira, incluindo o `LEIA-ME.txt`.
+
+macOS (`empacotamento/build_macos.sh`):
+
+1. copia `tesseract` e as dylibs para `build/tesseract`, ajustando os caminhos
+   com `install_name_tool`;
+2. gera `.icns` e roda o PyInstaller com `BUNDLE`;
+3. assina ad-hoc para teste local;
+4. cria `dist/OCR-Capturas-<versao>.dmg` com `hdiutil`.
+
+Linux (`empacotamento/build_linux.sh`):
+
+1. copia `tesseract` e as bibliotecas compartilhadas para `build/tesseract`;
+2. gera `.png` e roda o PyInstaller;
+3. monta o `AppDir` com `.desktop`, `AppRun` e ícone;
+4. gera `dist/OCR-Capturas-<versao>-x86_64.AppImage` com `appimagetool`.
 
 Comandos úteis:
 
@@ -361,37 +418,51 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\empacotamento\build.ps
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\empacotamento\build.ps1 -Versao 1.0.1
 ```
 
+```bash
+bash empacotamento/build_macos.sh 1.0.1
+bash empacotamento/build_linux.sh 1.0.1
+```
+
 Regras de empacotamento:
 
-- O executável usa `caminhos.py` para achar `_internal/tesseract` e para
-  gravar dados em `%APPDATA%`/`%LOCALAPPDATA%`. Não grave nada em `_internal`
-  nem na pasta de instalação.
+- O executável usa `caminhos.py` para achar o Tesseract embutido e para gravar
+  dados nas pastas nativas do usuário. Não grave nada em `_internal`, no
+  `.app` ou na pasta de instalação.
 - `TESSDATA_PREFIX` deve apontar para a própria pasta `tessdata`; apontar para
   o pai faz `--list-langs` devolver `tessdata/eng` em vez de `eng`.
-- O log fica em `%LOCALAPPDATA%\OCR Capturas\ocr.log`; o executável é
-  `--windowed` e redireciona `print`/`stderr` para lá.
+- No Windows, o log fica em `%LOCALAPPDATA%\OCR Capturas\ocr.log`; no macOS e
+  no Linux, no diretório nativo de log. O executável é `--windowed` e
+  redireciona `print`/`stderr` para lá.
 - `--painel` abre o painel ao iniciar. O atalho do menu Iniciar usa
-  `--painel`; o início automático com o Windows usa o modo silencioso.
+  `--painel`; o início automático com o Windows usa o modo silencioso. No
+  macOS e no Linux, o usuário pode rodar o binário com `--painel`.
 - O mutex de `instancia.py` precisa ter o mesmo nome de `AppMutex` em
-  `empacotamento/instalador.iss`.
-- O instalador é `.exe` do Inno Setup, por usuário, sem admin. MSI não faz
-  parte deste fluxo.
-- Tesseract é Apache 2.0; mantenha `_internal\tesseract\LICENSE` no pacote.
+  `empacotamento/instalador.iss`; no POSIX ele é substituído por `flock`.
+- O instalador Windows é `.exe` do Inno Setup, por usuário, sem admin. MSI não
+  faz parte deste fluxo. macOS usa `.dmg`; Linux usa AppImage.
+- Tesseract é Apache 2.0; mantenha `LICENSE` junto do Tesseract embutido.
+- O spec passa `build/tesseract` como `Tree` direto para `COLLECT`, fora do
+  `Analysis`. Não volte a colocar o Tesseract em `datas` nem a filtrar DLLs:
+  analisar essas DLLs duplica dependências na raiz e pode substituir o
+  `libffi` do Python (quebrando `_ctypes`) ou reescrever caminhos no macOS.
 - `build/` e `dist/` não são versionados. Não inclua executáveis, ZIPs,
-  resultados de teste, `.venv` ou segredos no commit.
-- A versão local padrão é `1.0.0`; use `-Versao X.Y.Z` para outra. O
-  `empacotamento/version_info.txt` é um template com placeholders; o build
-  gera `build/version_info.txt` e passa a mesma versão ao Inno Setup por
-  `/DMyAppVersion`. Não edite a versão em vários arquivos manualmente.
-- `.github/workflows/release.yml` roda em cada push para `main` (e por
-  `workflow_dispatch`). A versão automática é `1.0.<run_number>`, a tag é
-  `v<versao>` e os assets são o instalador, o ZIP portátil e
-  `SHA256SUMS.txt`. O workflow precisa de `contents: write`, já declarado.
-- O runner instala Tesseract e Inno Setup e baixa os modelos de
-  `IDIOMAS_TESSERACT` de `tessdata_best`; não dependa de ferramentas
-  preinstaladas na máquina do usuário para o release.
+  DMGs, AppImages, resultados de teste, `.venv` ou segredos no commit.
+- A versão local padrão é `1.0.0`; use `-Versao X.Y.Z` ou `build_*.sh X.Y.Z`.
+  O `empacotamento/version_info.txt` é um template com placeholders; o build
+  Windows gera `build/version_info.txt` e passa a mesma versão ao Inno Setup
+  por `/DMyAppVersion`. Não edite a versão em vários arquivos manualmente.
+- `.github/workflows/release.yml` roda em push para `main` e por
+  `workflow_dispatch`. A versão automática é `1.0.<run_number>`, a tag é
+  `v<versao>` e os assets incluem ZIP/instalador Windows, DMGs macOS Intel e
+  Apple Silicon, AppImage Linux e `SHA256SUMS.txt`. O workflow precisa de
+  `contents: write`, já declarado.
+- Os runners instalam Tesseract, Inno Setup e `appimagetool` e baixam os
+  modelos de `IDIOMAS_TESSERACT` de `tessdata_best`; não dependa de
+  ferramentas preinstaladas na máquina do usuário para o release.
 - Se uma release da tag já existir, o workflow substitui os assets com
   `gh release upload --clobber`; não crie tags manualmente com o mesmo nome.
+- Builds macOS e Linux precisam ser validados no sistema correspondente ou no
+  CI; não presuma que um build Windows valida esses pacotes.
 
 Validação de distribuição:
 
@@ -405,6 +476,17 @@ dist\instalador\OCR-Capturas-1.0.1-instalador.exe /VERYSILENT /SUPPRESSMSGBOXES
 # Depois desinstale pelo atalho ou por Configurações > Aplicativos.
 ```
 
+```bash
+# macOS
+bash empacotamento/build_macos.sh 1.0.1
+open dist/OCR-Capturas-1.0.1.dmg
+
+# Linux
+bash empacotamento/build_linux.sh 1.0.1
+chmod +x dist/OCR-Capturas-1.0.1-x86_64.AppImage
+./dist/OCR-Capturas-1.0.1-x86_64.AppImage --painel
+```
+
 ---
 
 ## 9. Resumo para o agente
@@ -413,7 +495,8 @@ dist\instalador\OCR-Capturas-1.0.1-instalador.exe /VERYSILENT /SUPPRESSMSGBOXES
 2. Escolha o módulo pela responsabilidade, não pela conveniência.
 3. Preserve os contratos e a direção das dependências.
 4. Mantenha nomes, type hints, docstrings e mensagens no padrão do projeto.
-5. Valide com `compileall` e, quando possível, com um teste manual.
-6. Se mexeu no pacote, valide o executável e/ou o instalador.
+5. Valide com `compileall`, `pytest` e, quando possível, com um teste manual.
+6. Se mexeu no pacote, valide o executável e/ou o instalador no sistema
+   correspondente; não presuma que Windows valida macOS/Linux.
 7. Atualize a documentação junto com o código.
 8. **Não faça commit, push ou PR sem permissão explícita.**

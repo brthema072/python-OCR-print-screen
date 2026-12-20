@@ -1,6 +1,7 @@
-"""Painel lateral de controle, aberto e fechado com Alt+P.
+"""Painel lateral de controle, aberto e fechado pelo atalho da plataforma.
 
-O Tkinter não é seguro para acesso concorrente: todos os widgets são criados
+O atalho é Alt+P no Windows/Linux e Cmd+Shift+P no macOS. O Tkinter não é
+seguro para acesso concorrente: todos os widgets são criados
 e alterados na thread principal. O callback do atalho roda em outra thread,
 então `alternar()` apenas coloca um pedido em uma fila. O laço do Tk consome
 essa fila no método `_processar_fila`.
@@ -12,10 +13,13 @@ preferências compartilhadas.
 import ctypes
 import queue
 import signal
+import subprocess
+import sys
 import tkinter as tk
 from collections.abc import Callable
 from types import FrameType
 
+from .atalhos import descricoes_atalhos
 from .preferencias import GerenciadorPreferencias, Preferencias
 
 LARGURA_PAINEL = 380
@@ -38,42 +42,89 @@ COR_ALERTA = "#f87171"
 COR_DESABILITADO = "#475569"
 COR_KNOB = "#f8fafc"
 
-FONTE_TITULO = ("Segoe UI", 18, "bold")
-FONTE_SUBTITULO = ("Segoe UI", 10)
-FONTE_SECAO = ("Segoe UI", 9, "bold")
-FONTE_TEXTO = ("Segoe UI", 10)
-FONTE_TEXTO_FORTE = ("Segoe UI", 10, "bold")
-FONTE_PEQUENA = ("Segoe UI", 9)
-FONTE_ATALHO = ("Consolas", 9)
+if sys.platform == "darwin":
+    FAMILIA_INTERFACE = "Helvetica Neue"
+    FAMILIA_MONO = "Menlo"
+elif sys.platform.startswith("linux"):
+    FAMILIA_INTERFACE = "DejaVu Sans"
+    FAMILIA_MONO = "DejaVu Sans Mono"
+else:
+    FAMILIA_INTERFACE = "Segoe UI"
+    FAMILIA_MONO = "Consolas"
+
+FONTE_TITULO = (FAMILIA_INTERFACE, 18, "bold")
+FONTE_SUBTITULO = (FAMILIA_INTERFACE, 10)
+FONTE_SECAO = (FAMILIA_INTERFACE, 9, "bold")
+FONTE_TEXTO = (FAMILIA_INTERFACE, 10)
+FONTE_TEXTO_FORTE = (FAMILIA_INTERFACE, 10, "bold")
+FONTE_PEQUENA = (FAMILIA_INTERFACE, 9)
+FONTE_ATALHO = (FAMILIA_MONO, 9)
 
 
 def _area_trabalho(root: tk.Tk) -> tuple[int, int, int, int]:
     """Devolve (esquerda, topo, direita, base) da área útil da tela.
 
-    A área útil exclui a barra de tarefas. Se a chamada do Windows falhar,
-    usamos a tela inteira como fallback.
+    A área útil exclui barra de tarefas, menu bar e Dock quando o sistema
+    oferece essa informação. Se a consulta falhar, usamos a tela inteira.
     """
-    try:
-        from ctypes import wintypes
+    if sys.platform == "win32":
+        try:
+            from ctypes import wintypes
 
-        retangulo = wintypes.RECT()
-        sucesso = ctypes.windll.user32.SystemParametersInfoW(
-            0x0030,  # SPI_GETWORKAREA
-            0,
-            ctypes.byref(retangulo),
-            0,
-        )
-        if sucesso:
-            return (
-                retangulo.left,
-                retangulo.top,
-                retangulo.right,
-                retangulo.bottom,
+            retangulo = wintypes.RECT()
+            sucesso = ctypes.windll.user32.SystemParametersInfoW(
+                0x0030,  # SPI_GETWORKAREA
+                0,
+                ctypes.byref(retangulo),
+                0,
             )
-    except (AttributeError, OSError):
-        # Em sistemas sem user32 (ou em testes fora do Windows), a tela
-        # inteira é um fallback aceitável.
-        pass
+            if sucesso:
+                return (
+                    retangulo.left,
+                    retangulo.top,
+                    retangulo.right,
+                    retangulo.bottom,
+                )
+        except (AttributeError, OSError):
+            pass
+
+    elif sys.platform == "darwin":
+        try:
+            from AppKit import NSScreen
+
+            tela = NSScreen.mainScreen()
+            quadro = tela.frame()
+            util = tela.visibleFrame()
+            altura = quadro.size.height
+            esquerda = util.origin.x
+            topo = altura - (util.origin.y + util.size.height)
+            direita = esquerda + util.size.width
+            base = altura - util.origin.y
+            return int(esquerda), int(topo), int(direita), int(base)
+        except Exception:
+            # PyObjC é uma API externa e pode lançar `objc.error`. A tela
+            # inteira é um fallback aceitável para posicionar o painel.
+            pass
+
+    elif sys.platform.startswith("linux"):
+        # Em X11, _NET_WORKAREA exclui barras de tarefas. Em Wayland, o
+        # xprop normalmente não funciona; nesse caso usamos a tela inteira.
+        try:
+            resultado = subprocess.run(
+                ["xprop", "-root", "_NET_WORKAREA"],
+                capture_output=True,
+                text=True,
+                timeout=1,
+                check=False,
+            )
+            if resultado.returncode == 0 and "=" in resultado.stdout:
+                valores = resultado.stdout.split("=", 1)[1].strip().split(",")
+                numeros = [int(valor.strip()) for valor in valores[:4]]
+                if len(numeros) == 4:
+                    esquerda, topo, largura, altura = numeros
+                    return esquerda, topo, esquerda + largura, topo + altura
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
 
     return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight()
 
@@ -209,6 +260,15 @@ class PainelLateral:
         """Pede que o painel abra ou feche; seguro para qualquer thread."""
         self._fila.put("alternar")
 
+    def abrir(self) -> None:
+        """Pede que o painel seja mostrado; seguro para qualquer thread.
+
+        Diferente de `alternar()`, não fecha o painel se ele já estiver
+        aberto. É usado quando uma segunda cópia do app pede para mostrar a
+        interface da instância que já está em execução.
+        """
+        self._fila.put("abrir")
+
     def encerrar(self) -> None:
         """Pede o encerramento do laço da interface."""
         self._fila.put("encerrar")
@@ -219,7 +279,12 @@ class PainelLateral:
         self._root.withdraw()
         self._root.overrideredirect(True)
         self._root.configure(bg=COR_BORDA)
-        self._root.attributes("-topmost", True)
+        try:
+            self._root.attributes("-topmost", True)
+        except tk.TclError:
+            # Alguns compositores Wayland não expõem -topmost. O painel ainda
+            # funciona, apenas não fica acima de todas as janelas.
+            pass
         self._root.resizable(False, False)
         self._root.bind("<Escape>", lambda _evento: self._ocultar())
 
@@ -250,6 +315,8 @@ class PainelLateral:
                 evento = self._fila.get_nowait()
                 if evento == "alternar":
                     self._alternar_janela()
+                elif evento == "abrir":
+                    self._mostrar()
                 elif evento == "encerrar":
                     self._root.destroy()
                     return
@@ -274,7 +341,7 @@ class PainelLateral:
             self._mostrar()
 
     def _mostrar(self) -> None:
-        if self._root is None:
+        if self._root is None or self._aberto:
             return
 
         self._cancelar_animacao()
@@ -291,12 +358,13 @@ class PainelLateral:
             inicio = self._x_fechado()
 
         self._root.lift()
-        self._root.attributes("-topmost", True)
-        self._root.focus_force()
-
-        # manter o foco no toggle para ligar/desligar o OCR
-        # if self._interruptor_ocr is not None:
-        #     self._interruptor_ocr.focus_set()
+        try:
+            self._root.attributes("-topmost", True)
+            self._root.focus_force()
+        except tk.TclError:
+            # Wayland e alguns gerenciadores de janelas podem recusar essas
+            # operações; os controles continuam acessíveis pelo mouse.
+            pass
 
         self._animar(inicio, self._x_aberto())
 
@@ -429,7 +497,7 @@ class PainelLateral:
             relief="flat",
             bd=0,
             highlightthickness=0,
-            font=("Segoe UI", 18),
+            font=(FAMILIA_INTERFACE, 18),
             cursor="hand2",
             padx=6,
             pady=0,
@@ -518,12 +586,7 @@ class PainelLateral:
         self._titulo_secao(pai, "ATALHOS")
         cartao = self._criar_cartao(pai)
 
-        atalhos = (
-            ("Abrir ou fechar este painel", "Alt + P"),
-            ("Capturar", "Print Screen"),
-            ("Recortar", "Win + Shift + S"),
-            ("Recortar pelo app", "Ctrl + Win + S"),
-        )
+        atalhos = descricoes_atalhos()
 
         for indice, (descricao, tecla) in enumerate(atalhos):
             if indice:
@@ -551,10 +614,11 @@ class PainelLateral:
     def _construir_rodape(self, rodape: tk.Frame) -> None:
         tk.Frame(rodape, bg=COR_BORDA, height=1).pack(fill="x", pady=(0, 12))
 
+        atalho_painel = descricoes_atalhos()[0][1]
         tk.Label(
             rodape,
             text="As alterações são salvas automaticamente.\n"
-            "Alt+P ou Esc fecham este painel.",
+            f"{atalho_painel} ou Esc fecham este painel.",
             bg=COR_FUNDO,
             fg=COR_TEXTO_SUAVE,
             font=FONTE_PEQUENA,

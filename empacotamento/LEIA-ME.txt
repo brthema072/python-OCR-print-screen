@@ -1,56 +1,61 @@
 OCR de Capturas
 ================
 
-Este aplicativo reconhece o texto de capturas de tela no Windows. Ele já
-inclui o Tesseract e não precisa de Python nem de uma instalação separada do
-Tesseract.
+Este aplicativo reconhece o texto de capturas de tela no Windows, no macOS e
+no Linux. Os pacotes prontos incluem o Tesseract e os idiomas; não é preciso
+instalar Python nem uma cópia separada do Tesseract.
 
 Como usar
 ---------
 
-1. O atalho "OCR de Capturas" do menu Iniciar abre o painel de controle.
-   Se o painel estiver fechado, pressione Alt+P para abrir.
-2. Pressione Print Screen ou Win+Shift+S e selecione a área da tela.
-3. O texto reconhecido substitui a imagem na área de transferência e/ou é
-   salvo, conforme as opções do painel.
-4. Para encerrar o aplicativo, abra o painel com Alt+P e clique em
-   "Encerrar aplicativo".
-
-Atalhos:
-
-  Alt+P          abre ou fecha o painel
-  Print Screen   captura conforme a configuração do Windows
-  Win+Shift+S    abre a ferramenta de recorte do Windows
-  Ctrl+Win+S     abre a ferramenta de recorte pelo aplicativo
+1. Abra o aplicativo. Ele fica em segundo plano.
+2. Use o atalho do painel para mostrar os controles:
+   - Windows/Linux: Alt+P
+   - macOS: Cmd+Shift+P
+3. Use o atalho de captura da plataforma:
+   - Windows: Print Screen, Win+Shift+S ou Ctrl+Win+S
+   - macOS: Ctrl+Cmd+Shift+4 ou Ctrl+Cmd+S
+   - Linux: Print Screen ou Ctrl+Alt+S
+4. O texto reconhecido substitui a imagem no clipboard e/ou é salvo, conforme
+   as opções do painel.
+5. Para encerrar, abra o painel e clique em "Encerrar aplicativo".
 
 O aplicativo continua rodando em segundo plano depois que o painel é fechado.
-O atalho do menu Iniciar abre o painel com a opção --painel; o início
-automático com o Windows usa o modo silencioso.
+Se o atalho não funcionar, execute o aplicativo novamente: a instância que já
+está aberta mostra o painel e a segunda cópia encerra. No Windows, o atalho do
+menu Iniciar abre o painel com --painel. No macOS e no Linux, rode o binário
+com --painel para abrir o painel ao iniciar; no macOS, também funciona
+`open -n -a "OCR de Capturas" --args --painel`. No macOS, autorize o app em
+Acessibilidade e Monitoramento de Entrada para que os atalhos globais
+funcionem.
 
 Onde ficam os arquivos
 ----------------------
 
-Preferências:
-  %APPDATA%\OCR Capturas\preferencias.json
+Windows:
+  Preferências/histórico: %APPDATA%\OCR Capturas
+  Log:                    %LOCALAPPDATA%\OCR Capturas\ocr.log
 
-Histórico de texto:
-  %APPDATA%\OCR Capturas\resultados_historico
+macOS:
+  Preferências/histórico: ~/Library/Application Support/OCR Capturas
+  Log:                    ~/Library/Logs/OCR Capturas/ocr.log
 
-Log de diagnóstico:
-  %LOCALAPPDATA%\OCR Capturas\ocr.log
+Linux:
+  Preferências/histórico: ~/.local/share/OCR Capturas
+  Log:                    ~/.local/state/OCR Capturas/log/ocr.log
 
-Para abrir essas pastas, cole o caminho na barra de endereço do Explorer.
 O histórico e as preferências não são apagados ao desinstalar o aplicativo.
 
 Observações
 -----------
 
-- O instalador instala apenas para o usuário atual e não pede senha de
-  administrador.
-- Se os atalhos não funcionarem quando uma janela elevada estiver em foco,
-  execute o aplicativo como administrador.
-- O instalador e o executável não têm assinatura digital. Se o Windows mostrar
-  "O Windows protegeu o computador", clique em "Mais informações" e depois em
-  "Executar assim mesmo".
-- O Tesseract é distribuído sob a licença Apache 2.0. A licença está em
-  _internal\tesseract\LICENSE.
+- No Windows, o instalador instala apenas para o usuário atual e não pede
+  senha de administrador.
+- No Linux, instale xclip (X11) ou wl-clipboard (Wayland) para o clipboard
+  de imagem; xsel só copia texto. Em Wayland, atalhos globais podem não
+  funcionar; o app abre o painel como alternativa.
+- Os builds não são assinados. No Windows, o SmartScreen pode pedir
+  confirmação. No macOS, o Gatekeeper pode bloquear o app até você liberar em
+  Ajustes do Sistema > Privacidade e Segurança.
+- O Tesseract é distribuído sob Apache 2.0. A licença fica junto do Tesseract
+  embutido (por exemplo, _internal/tesseract/LICENSE no Windows/Linux).

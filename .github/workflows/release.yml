@@ -10,17 +10,17 @@ permissions:
 
 env:
   # A versão automática é 1.0.<número da execução>, por exemplo 1.0.42.
-  VERSAO_BASE: '1.0'
+  VERSAO: 1.0.${{ github.run_number }}
 
 jobs:
-  build-release:
-    name: Build e publicação
-    if: github.ref == 'refs/heads/main'
+  windows:
+    name: Windows
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 45
 
     steps:
-      - name: Baixar o código-
+      - name: Baixar o código
         uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -34,41 +34,33 @@ jobs:
             requirements.txt
             requirements-dev.txt
 
-      - name: Validar sintaxe
+      - name: Instalar Tesseract e Inno Setup
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          python -m compileall -q app.py ocr_captura
-          if ($LASTEXITCODE -ne 0) {
-            throw "A validacao de sintaxe falhou."
-          }
-
-      - name: Instalar Tesseract
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          choco install tesseract --no-progress -y
+          choco install tesseract innosetup --no-progress -y
           if ($LASTEXITCODE -notin @(0, 3010, 1641)) {
-            throw "Chocolatey falhou ao instalar o Tesseract."
+            throw "Falha ao instalar Tesseract e Inno Setup (codigo $LASTEXITCODE)."
           }
-
-          $candidatos = @(
-            (Join-Path $env:ProgramFiles "Tesseract-OCR"),
-            (Join-Path ${env:ProgramFiles(x86)} "Tesseract-OCR")
-          )
-          $tesseractDir = $candidatos |
-            Where-Object { Test-Path (Join-Path $_ "tesseract.exe") } |
-            Select-Object -First 1
+          $tesseractDir = $null
+          foreach ($candidato in @(
+            "C:\Program Files\Tesseract-OCR",
+            "C:\Program Files (x86)\Tesseract-OCR"
+          )) {
+            if (Test-Path (Join-Path $candidato "tesseract.exe")) {
+              $tesseractDir = $candidato
+              break
+            }
+          }
           if (-not $tesseractDir) {
-            throw "Tesseract não encontrado depois do choco install."
+            throw "Tesseract nao encontrado em Program Files apos o choco install."
           }
-
           $tessdata = Join-Path $tesseractDir "tessdata"
           New-Item -ItemType Directory -Force -Path $tessdata | Out-Null
 
           $idiomas = (& python -c "from ocr_captura.configuracao import IDIOMAS_TESSERACT; print(IDIOMAS_TESSERACT)").Trim()
           if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($idiomas)) {
-            throw "Não foi possível ler IDIOMAS_TESSERACT."
+            throw "Nao foi possivel ler IDIOMAS_TESSERACT."
           }
           $tags = @(
             $idiomas -split "\+" |
@@ -79,101 +71,257 @@ jobs:
           $tags += "osd"
           $tags = @($tags | Select-Object -Unique)
 
-          # Os modelos "best" são maiores, mas dão melhor resultado no OCR.
+          # Os modelos "best" sao maiores, mas dao melhor resultado no OCR.
           $ProgressPreference = "SilentlyContinue"
-          foreach ($idioma in $tags) {
-            $destino = Join-Path $tessdata "$idioma.traineddata"
-            $url = "https://github.com/tesseract-ocr/tessdata_best/raw/main/$idioma.traineddata"
-            if (Test-Path $destino) {
-              Remove-Item $destino -Force
-            }
-            Write-Host "Baixando $idioma..."
+          foreach ($tag in $tags) {
+            $destino = Join-Path $tessdata "$tag.traineddata"
+            $url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/main/$tag.traineddata"
+            Write-Host "Baixando $tag..."
             Invoke-WebRequest -Uri $url -OutFile $destino
           }
 
-          & (Join-Path $tesseractDir "tesseract.exe") --list-langs
-          if ($LASTEXITCODE -ne 0) {
-            throw "O Tesseract não executou depois da instalação."
+          $env:TESSDATA_PREFIX = $tessdata
+          try {
+            $listaLinguas = (& (Join-Path $tesseractDir "tesseract.exe") --list-langs 2>&1) -join "`n"
+            if ($LASTEXITCODE -ne 0) {
+              throw "O Tesseract nao executou depois da instalacao: $listaLinguas"
+            }
+            foreach ($tag in $tags) {
+              if ($listaLinguas -notmatch "(?m)^$([regex]::Escape($tag))$") {
+                throw "O Tesseract nao reconheceu o idioma '$tag'."
+              }
+            }
+          } finally {
+            Remove-Item Env:TESSDATA_PREFIX -ErrorAction SilentlyContinue
           }
 
-      - name: Instalar Inno Setup
+      - name: Instalar dependências Python
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          choco install innosetup --no-progress -y
-          if ($LASTEXITCODE -notin @(0, 3010, 1641)) {
-            throw "Chocolatey falhou ao instalar o Inno Setup."
-          }
+          python -m pip install --disable-pip-version-check -r requirements-dev.txt
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao instalar dependências." }
 
-      - name: Calcular versão
+      - name: Validar e testar
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $versao = "$env:VERSAO_BASE.${{ github.run_number }}"
-          "VERSAO=$versao" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "TAG=v$versao" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Versão do release: $versao"
+          python -c "import tkinter; print('Tk', tkinter.TkVersion)"
+          if ($LASTEXITCODE -ne 0) { throw "tkinter indisponivel." }
+          python -m compileall -q app.py ocr_captura
+          if ($LASTEXITCODE -ne 0) { throw "compileall falhou." }
+          python -m pytest -q
+          if ($LASTEXITCODE -ne 0) { throw "pytest falhou." }
 
       - name: Gerar executável e instalador
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          & .\empacotamento\build.ps1 -Versao $env:VERSAO
-          if ($LASTEXITCODE -ne 0) {
-            throw "O build falhou."
-          }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass `
+            -File .\empacotamento\build.ps1 `
+            -Versao "$env:VERSAO" -PularInstalacao
+          if ($LASTEXITCODE -ne 0) { throw "O build falhou." }
+
+      - name: Guardar artefatos Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: artefatos-windows
+          if-no-files-found: error
+          path: |
+            dist/OCR-Capturas-*-portable.zip
+            dist/instalador/OCR-Capturas-*-instalador.exe
+
+  macos:
+    name: macOS (${{ matrix.arch }})
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            arch: x86_64
+          - os: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Instalar Tesseract e modelos
+        run: |
+          set -euo pipefail
+          brew install tesseract
+          IDIOMAS="$(python3 -c 'from ocr_captura.configuracao import IDIOMAS_TESSERACT; print(IDIOMAS_TESSERACT)')"
+          TAGS="$(printf '%s\nosd\n' "$(printf '%s' "$IDIOMAS" | tr '+' '\n')" | awk 'NF && !seen[$0]++')"
+          mkdir -p build/tessdata
+          for tag in $TAGS; do
+            echo "Baixando $tag..."
+            curl -fL \
+              "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/main/$tag.traineddata" \
+              -o "build/tessdata/$tag.traineddata"
+          done
+          TESSERACT_PREFIX="$(brew --prefix tesseract)"
+          if [[ ! -f "$TESSERACT_PREFIX/LICENSE" && ! -f "$TESSERACT_PREFIX/share/doc/tesseract/LICENSE" ]]; then
+            mkdir -p "$TESSERACT_PREFIX/share/doc/tesseract"
+            curl -fL \
+              "https://raw.githubusercontent.com/tesseract-ocr/tesseract/main/LICENSE" \
+              -o "$TESSERACT_PREFIX/share/doc/tesseract/LICENSE"
+          fi
+
+      - name: Instalar dependências e testar
+        run: |
+          set -euo pipefail
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install --disable-pip-version-check -r requirements-dev.txt
+          .venv/bin/python -c "import tkinter; print('Tk', tkinter.TkVersion)"
+          .venv/bin/python -m compileall -q app.py ocr_captura
+          .venv/bin/python -m pytest -q
+
+      - name: Gerar .app e .dmg
+        env:
+          PULAR_INSTALACAO: '1'
+          TESSDATA_PREFIX: ${{ github.workspace }}/build/tessdata
+        run: |
+          set -euo pipefail
+          bash empacotamento/build_macos.sh "$VERSAO"
+          mv "dist/OCR-Capturas-$VERSAO.dmg" \
+             "dist/OCR-Capturas-$VERSAO-macos-${{ matrix.arch }}.dmg"
+
+      - name: Guardar artefatos macOS
+        uses: actions/upload-artifact@v4
+        with:
+          name: artefatos-macos-${{ matrix.arch }}
+          if-no-files-found: error
+          path: dist/OCR-Capturas-*-macos-${{ matrix.arch }}.dmg
+
+  linux:
+    name: Linux AppImage
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Instalar dependências do sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            python3-tk python3-venv \
+            tesseract-ocr tesseract-ocr-eng tesseract-ocr-por \
+            tesseract-ocr-osd xclip libfuse2
+
+      - name: Preparar modelos do Tesseract
+        run: |
+          set -euo pipefail
+          IDIOMAS="$(python3 -c 'from ocr_captura.configuracao import IDIOMAS_TESSERACT; print(IDIOMAS_TESSERACT)')"
+          TAGS="$(printf '%s\nosd\n' "$(printf '%s' "$IDIOMAS" | tr '+' '\n')" | awk 'NF && !seen[$0]++')"
+          mkdir -p build/tessdata
+          for tag in $TAGS; do
+            echo "Baixando $tag..."
+            curl -fL \
+              "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/main/$tag.traineddata" \
+              -o "build/tessdata/$tag.traineddata"
+          done
+
+      - name: Baixar appimagetool
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          curl -fL \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" \
+            -o build/appimagetool
+          chmod +x build/appimagetool
+
+      - name: Instalar dependências e testar
+        run: |
+          set -euo pipefail
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install --disable-pip-version-check -r requirements-dev.txt
+          .venv/bin/python -c "import tkinter; print('Tk', tkinter.TkVersion)"
+          .venv/bin/python -m compileall -q app.py ocr_captura
+          .venv/bin/python -m pytest -q
+
+      - name: Gerar AppImage
+        env:
+          PULAR_INSTALACAO: '1'
+          APPIMAGETOOL: ${{ github.workspace }}/build/appimagetool
+          TESSDATA_PREFIX: ${{ github.workspace }}/build/tessdata
+        run: |
+          set -euo pipefail
+          bash empacotamento/build_linux.sh "$VERSAO"
+
+      - name: Guardar artefato Linux
+        uses: actions/upload-artifact@v4
+        with:
+          name: artefatos-linux
+          if-no-files-found: error
+          path: dist/OCR-Capturas-*-x86_64.AppImage
+
+  release:
+    name: Publicar release
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    needs: [windows, macos, linux]
+    timeout-minutes: 15
+
+    steps:
+      - name: Baixar artefatos
+        uses: actions/download-artifact@v4
+        with:
+          pattern: artefatos-*
+          path: artefatos
+          merge-multiple: true
 
       - name: Gerar checksums
-        shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-          $arquivos = @(
-            "dist\instalador\OCR-Capturas-$env:VERSAO-instalador.exe",
-            "dist\OCR-Capturas-$env:VERSAO-portable.zip"
-          )
-          foreach ($arquivo in $arquivos) {
-            if (-not (Test-Path $arquivo)) {
-              throw "Artefato não encontrado: $arquivo"
-            }
-          }
+          set -euo pipefail
+          cd artefatos
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -print0 \
+            | sort -z \
+            | xargs -0 sha256sum > "$RUNNER_TEMP/SHA256SUMS.txt"
+          mv "$RUNNER_TEMP/SHA256SUMS.txt" SHA256SUMS.txt
+          ls -lh
 
-          $linhas = foreach ($arquivo in $arquivos) {
-            $hash = (Get-FileHash $arquivo -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $(Split-Path $arquivo -Leaf)"
-          }
-          $linhas | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding ascii
-          Get-Content "dist\SHA256SUMS.txt"
-
-      - name: Publicar no GitHub Releases
-        shell: pwsh
+      - name: Publicar no GitHub
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          $ErrorActionPreference = "Stop"
-          $tag = $env:TAG
-          $assets = @(
-            "dist\instalador\OCR-Capturas-$env:VERSAO-instalador.exe",
-            "dist\OCR-Capturas-$env:VERSAO-portable.zip",
-            "dist\SHA256SUMS.txt"
-          )
-
-          $ErrorActionPreference = "Continue"
-          gh release view $tag --json tagName *> $null
-          $releaseExiste = $LASTEXITCODE -eq 0
-          $ErrorActionPreference = "Stop"
-
-          if ($releaseExiste) {
-            Write-Host "Release $tag já existe; atualizando os assets."
-            gh release upload $tag @assets --clobber
-            if ($LASTEXITCODE -ne 0) {
-              throw "Falha ao atualizar os assets do release."
-            }
-          } else {
-            gh release create $tag @assets `
-              --target $env:GITHUB_SHA `
-              --title "OCR de Capturas $tag" `
+          set -euo pipefail
+          TAG="v$VERSAO"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artefatos/* --clobber
+          else
+            gh release create "$TAG" artefatos/* \
+              --target "$GITHUB_SHA" \
+              --title "OCR de Capturas $VERSAO" \
               --generate-notes
-            if ($LASTEXITCODE -ne 0) {
-              throw "Falha ao criar o release."
-            }
-          }
+          fi
