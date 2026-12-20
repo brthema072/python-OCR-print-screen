@@ -64,6 +64,8 @@
   `/usr/bin`.
 - [x] O Tesseract é empacotado com DLLs no Windows, dylibs no macOS e
   bibliotecas compartilhadas no Linux; os scripts estão em `empacotamento/`.
+- [x] `build_macos.sh` resolve dependências `@rpath`/`@loader_path` do
+  Homebrew e reescreve para `@loader_path`, já que as dylibs ficam lado a lado.
 - [x] `platformdirs` fornece as pastas nativas de dados/log em cada sistema.
 - [x] No código-fonte, `PASTA_RESULTADOS` fica na raiz do projeto,
   independentemente do diretório de lançamento.

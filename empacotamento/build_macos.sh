@@ -113,25 +113,164 @@ for tag in "${TAGS[@]}"; do
   cp "$TESSDATA/$tag.traineddata" "$DEST/tessdata/"
 done
 
-copiar_dependencias() {
-  local alvo="$1"
-  local lib nome
-  while IFS= read -r lib; do
-    [[ -f "$lib" ]] || continue
-    case "$lib" in
-      /System/*|/usr/lib/*) continue ;;
-    esac
-    nome="$(basename "$lib")"
-    if [[ ! -f "$DEST/$nome" ]]; then
-      cp "$lib" "$DEST/$nome"
-      chmod 644 "$DEST/$nome"
-      copiar_dependencias "$DEST/$nome"
-    fi
-    install_name_tool -change "$lib" "@loader_path/$nome" "$alvo" 2>/dev/null || true
-  done < <(otool -L "$alvo" | awk '$1 ~ /^\// {print $1}')
+# Lista os LC_RPATH de um binário ou dylib. O otool -l mostra um comando
+# LC_RPATH seguido de uma linha "path ... (offset ...)".
+listar_rpaths() {
+  local arquivo="$1"
+  otool -l "$arquivo" | awk '
+    $1 == "cmd" && $2 == "LC_RPATH" {
+      dentro_rpath = 1
+      next
+    }
+    dentro_rpath && $1 == "path" {
+      caminho = $0
+      sub(/^[[:space:]]*path[[:space:]]+/, "", caminho)
+      sub(/[[:space:]]+\(offset[[:space:]]+[0-9]+\)[[:space:]]*$/, "", caminho)
+      print caminho
+      dentro_rpath = 0
+    }
+  '
 }
 
-copiar_dependencias "$DEST/tesseract"
+# Resolve uma referência de otool -L para o arquivo real. Caminhos absolutos
+# são usados como estão. @rpath não é expandido pelo otool; nesse caso,
+# procuramos nos LC_RPATH do próprio binário e em diretórios comuns do
+# Homebrew. O resultado é copiado para junto do Tesseract e a referência é
+# trocada por @loader_path no chamador.
+resolver_dependencia() {
+  local referencia="$1"
+  local origem="$2"
+  local relativo rpath pasta candidato
+
+  case "$referencia" in
+    /*)
+      printf '%s\n' "$referencia"
+      return 0
+      ;;
+    @loader_path/*)
+      relativo="${referencia#@loader_path/}"
+      if pasta="$(cd "$(dirname "$origem")/$(dirname "$relativo")" 2>/dev/null && pwd)"; then
+        candidato="$pasta/$(basename "$relativo")"
+        if [[ -f "$candidato" ]]; then
+          printf '%s\n' "$candidato"
+          return 0
+        fi
+      fi
+      return 1
+      ;;
+    @executable_path/*)
+      relativo="${referencia#@executable_path/}"
+      if pasta="$(cd "$(dirname "$TESSERACT_BIN")/$(dirname "$relativo")" 2>/dev/null && pwd)"; then
+        candidato="$pasta/$(basename "$relativo")"
+        if [[ -f "$candidato" ]]; then
+          printf '%s\n' "$candidato"
+          return 0
+        fi
+      fi
+      return 1
+      ;;
+    @rpath/*)
+      relativo="${referencia#@rpath/}"
+      while IFS= read -r rpath; do
+        [[ -n "$rpath" ]] || continue
+        case "$rpath" in
+          @loader_path)
+            pasta="$(dirname "$origem")"
+            ;;
+          @loader_path/*)
+            pasta="$(cd "$(dirname "$origem")/${rpath#@loader_path/}" 2>/dev/null && pwd)" || continue
+            ;;
+          @executable_path)
+            pasta="$(dirname "$TESSERACT_BIN")"
+            ;;
+          @executable_path/*)
+            pasta="$(cd "$(dirname "$TESSERACT_BIN")/${rpath#@executable_path/}" 2>/dev/null && pwd)" || continue
+            ;;
+          /*)
+            pasta="$rpath"
+            ;;
+          *)
+            continue
+            ;;
+        esac
+        candidato="$pasta/$relativo"
+        if [[ -f "$candidato" ]]; then
+          printf '%s\n' "$candidato"
+          return 0
+        fi
+      done < <(listar_rpaths "$origem")
+
+      for pasta in \
+        "$(dirname "$origem")" \
+        "$(dirname "$TESSERACT_BIN")/../lib" \
+        "/opt/homebrew/lib" \
+        "/usr/local/lib"; do
+        candidato="$pasta/$relativo"
+        if [[ -f "$candidato" ]]; then
+          printf '%s\n' "$candidato"
+          return 0
+        fi
+      done
+      return 1
+      ;;
+    *)
+      if [[ -f "$(dirname "$origem")/$referencia" ]]; then
+        printf '%s\n' "$(dirname "$origem")/$referencia"
+        return 0
+      fi
+      return 1
+      ;;
+  esac
+}
+
+copiar_dependencias() {
+  local alvo="$1"
+  local origem="${2:-$1}"
+  local id_biblioteca referencia nome biblioteca
+
+  # A última linha de otool -D é o LC_ID_DYLIB, quando ele existe. Ela não é
+  # uma dependência e não deve ser copiada nem reescrita.
+  id_biblioteca="$(otool -D "$origem" 2>/dev/null | tail -n 1 || true)"
+
+  while IFS= read -r referencia; do
+    [[ -n "$referencia" ]] || continue
+    [[ -n "$id_biblioteca" && "$referencia" == "$id_biblioteca" ]] && continue
+    case "$referencia" in
+      /System/*|/usr/lib/*)
+        continue
+        ;;
+      /*|@rpath/*|@loader_path/*|@executable_path/*)
+        ;;
+      *)
+        continue
+        ;;
+    esac
+
+    if ! biblioteca="$(resolver_dependencia "$referencia" "$origem")"; then
+      echo "Dependencia '$referencia' de '$origem' nao encontrada." >&2
+      exit 1
+    fi
+
+    case "$biblioteca" in
+      /System/*|/usr/lib/*)
+        # Uma referência @rpath que aponta para o sistema deve continuar
+        # absoluta; não copie uma biblioteca do próprio macOS.
+        install_name_tool -change "$referencia" "$biblioteca" "$alvo"
+        continue
+        ;;
+    esac
+
+    nome="$(basename "$referencia")"
+    if [[ ! -f "$DEST/$nome" ]]; then
+      cp "$biblioteca" "$DEST/$nome"
+      chmod 644 "$DEST/$nome"
+      copiar_dependencias "$DEST/$nome" "$biblioteca"
+    fi
+    install_name_tool -change "$referencia" "@loader_path/$nome" "$alvo"
+  done < <(otool -L "$origem" | awk 'NR > 1 {print $1}')
+}
+
+copiar_dependencias "$DEST/tesseract" "$TESSERACT_BIN"
 
 # install_name_tool invalida as assinaturas das dylibs copiadas. No Apple
 # Silicon um binário com assinatura inválida é encerrado pelo sistema, então

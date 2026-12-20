@@ -207,8 +207,9 @@ python3 -m venv .venv
 bash empacotamento/build_macos.sh 1.0.1
 ```
 
-O script copia o binário e as dylibs do Tesseract para
-`build/tesseract`, ajusta os caminhos com `install_name_tool`, gera
+O script copia o binário e as dylibs do Tesseract para `build/tesseract`,
+resolve dependências declaradas como `@rpath` e ajusta os caminhos com
+`install_name_tool` para `@loader_path`; depois gera
 `dist/OCR-Capturas.app` e `dist/OCR-Capturas-1.0.1.dmg`. O `.app` usa
 `LSUIElement` para ficar em segundo plano e recebe assinatura ad-hoc; para
 distribuição pública, configure Developer ID e notarização no workflow.

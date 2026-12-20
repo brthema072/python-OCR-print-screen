@@ -971,8 +971,8 @@ O pacote não instala o Tesseract no sistema. O build copia o binário e os
 idiomas para `_internal/tesseract`:
 
 - Windows: `tesseract.exe` e as DLLs;
-- macOS: `tesseract` e as dylibs, com `install_name_tool` ajustando os
-  caminhos;
+- macOS: `tesseract` e as dylibs, com resolução de `@rpath` e
+  `install_name_tool` ajustando os caminhos para `@loader_path`;
 - Linux: `tesseract` e as bibliotecas compartilhadas, carregadas por
   `LD_LIBRARY_PATH`.
 

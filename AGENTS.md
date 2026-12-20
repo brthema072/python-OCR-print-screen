@@ -396,8 +396,9 @@ Windows (`empacotamento/build.ps1`):
 
 macOS (`empacotamento/build_macos.sh`):
 
-1. copia `tesseract` e as dylibs para `build/tesseract`, ajustando os caminhos
-   com `install_name_tool`;
+1. copia `tesseract` e as dylibs para `build/tesseract`, resolvendo
+   dependências `@rpath`/`@loader_path` e ajustando os caminhos para
+   `@loader_path` com `install_name_tool`;
 2. gera `.icns` e roda o PyInstaller com `BUNDLE`;
 3. assina ad-hoc para teste local;
 4. cria `dist/OCR-Capturas-<versao>.dmg` com `hdiutil`.
@@ -445,6 +446,10 @@ Regras de empacotamento:
   `Analysis`. Não volte a colocar o Tesseract em `datas` nem a filtrar DLLs:
   analisar essas DLLs duplica dependências na raiz e pode substituir o
   `libffi` do Python (quebrando `_ctypes`) ou reescrever caminhos no macOS.
+- No macOS, dylibs do Homebrew podem referenciar outras via `@rpath`;
+  `otool -L` não expande isso. O `build_macos.sh` resolve os `LC_RPATH` e
+  reescreve as referências para `@loader_path`, pois as dylibs ficam lado a
+  lado em `build/tesseract`.
 - `build/` e `dist/` não são versionados. Não inclua executáveis, ZIPs,
   DMGs, AppImages, resultados de teste, `.venv` ou segredos no commit.
 - A versão local padrão é `1.0.0`; use `-Versao X.Y.Z` ou `build_*.sh X.Y.Z`.
